@@ -27,7 +27,7 @@ cd ~/code/tern-related
 | --- | --- |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
-| `plugins/omp-commands/` | 右上角固定悬浮面板：显示当前 omp 会话最近 12 条执行命令与耗时，命令可换行显示完整 |
+| `plugins/omp-commands/` | 右上角固定悬浮面板：显示当前 omp 会话最近 10 条执行命令与耗时，命令可换行显示完整 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
@@ -45,7 +45,7 @@ cd ~/code/tern-related
 | 键 | 值 | 作用 |
 | --- | --- | --- |
 | `hideThinkingBlock` | `true` | 不在输出中显示思考块（模型仍会思考） |
-| `display.toolActivity` | `hidden` | 聊天流不渲染工具/命令卡片，改由 `plugins/omp-commands/` 右上角悬浮面板展示最近 12 条命令 |
+| `display.toolActivity` | `hidden` | 聊天流不渲染工具/命令卡片，改由 `plugins/omp-commands/` 右上角悬浮面板展示最近 10 条命令 |
 | `composer.predictions` | `false` | 每轮结束不再额外发一次全上下文预测请求 |
 | `recap.enabled` | `false` | 空闲后不生成 LLM 摘要卡片 |
 | `computer.enabled` | `true` | 启用 Eval `computer` 桌面控制 prelude（截图、键鼠、无障碍）；当前 `tools.approvalMode` 为 yolo 时键鼠操作不会弹确认，注意只在可信任务中使用 |

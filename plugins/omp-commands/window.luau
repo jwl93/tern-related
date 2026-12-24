@@ -4,9 +4,9 @@
 -- and feeds a small model to the `panel` UI entry; it runs in every window.
 
 local MOUNT_ID = "hud"
-local MAX_ROWS = 12
+local MAX_ROWS = 10
 local POLL_MS = 500
-local TRANSCRIPT_LAST = 80
+local TRANSCRIPT_LAST = 60
 
 local mounted = false
 local last_sig = ""

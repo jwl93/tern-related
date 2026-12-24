@@ -1,8 +1,8 @@
 --!nonstrict
 -- UI entry for the floating omp commands panel. Receives serializable models
--- from window.luau and keeps a keyed node tree: a header and twelve fixed rows.
+-- from window.luau and keeps a keyed node tree: a header and ten fixed rows.
 
-local MAX_ROWS = 12
+local MAX_ROWS = 10
 
 local GLYPH = {
 	ok = "✓",
