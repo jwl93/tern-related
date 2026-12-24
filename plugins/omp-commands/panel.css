@@ -4,8 +4,9 @@
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	width: 380px;
+	width: 560px;
 	max-width: calc(100vw - 64px);
+	max-height: calc(100vh - 72px);
 	padding: 8px 10px;
 	border-radius: 10px;
 	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
@@ -16,7 +17,7 @@
 	font-size: 12px;
 	line-height: 1.4;
 	color: var(--t2, #b8bcc4);
-	pointer-events: none;
+	pointer-events: -stencil-wheel;
 	user-select: none;
 }
 
@@ -49,13 +50,16 @@
 .hud-rows {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 4px;
 	min-width: 0;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
 }
 
 .hud-row {
 	display: flex;
-	align-items: baseline;
+	align-items: flex-start;
 	gap: 6px;
 	min-width: 0;
 }
@@ -74,9 +78,9 @@
 .hud-cmd {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
 	font-family: var(--mono, ui-monospace, SFMono-Regular, Consolas, monospace);
 	color: var(--t2, #b8bcc4);
 }

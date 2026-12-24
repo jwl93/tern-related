@@ -4,30 +4,23 @@
 -- and feeds a small model to the `panel` UI entry; it runs in every window.
 
 local MOUNT_ID = "hud"
-local MAX_ROWS = 5
+local MAX_ROWS = 12
 local POLL_MS = 500
-local TRANSCRIPT_LAST = 40
+local TRANSCRIPT_LAST = 80
 
 local mounted = false
 local last_sig = ""
-
-local function clip(s: string, max: number): string
-	if #s <= max then
-		return s
-	end
-	local cut = max
-	-- Do not split a UTF-8 sequence.
-	while cut > 0 and (string.byte(s, cut + 1) or 0) >= 0x80 and (string.byte(s, cut + 1) or 0) < 0xC0 do
-		cut -= 1
-	end
-	return string.sub(s, 1, cut) .. "…"
-end
 
 local function one_line(s: string): string
 	local text = string.gsub(s, "[%s\r\n\t]+", " ")
 	text = string.gsub(text, "^%s+", "")
 	text = string.gsub(text, "%s+$", "")
 	return text
+end
+
+local function trim_command(s: string): string
+	local text = string.gsub(s, "^%s+", "")
+	return string.gsub(text, "%s+$", "")
 end
 
 local function fmt_took(ms: any): string
@@ -56,13 +49,13 @@ local function describe(tool: any): string
 	if tool.name == "bash" then
 		local command = tool.command
 		if type(command) == "string" and command ~= "" then
-			return clip(one_line(command), 160)
+			return trim_command(command)
 		end
 	end
 	for _, field in { tool.target, tool.intent, tool.title, tool.name } do
 		if type(field) == "string" and field ~= "" then
 			local prefix = if tool.name == "eval" then "eval · " else ""
-			return clip(prefix .. one_line(field), 160)
+			return prefix .. one_line(field)
 		end
 	end
 	return "bash"
