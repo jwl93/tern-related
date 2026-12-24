@@ -55,9 +55,15 @@
       "style": "text"
     }
   ],
+  "surface_fold_work": true,
   "surface_fold_finished": true,
   "surface_fold_thinking": true,
-  "surface_thought_lines": 5,
+  "surface_thought_lines": 1,
   "keep_composer_open": true,
-  "crash_reports": false
+  "crash_reports": false,
+  "lsp": {
+    "enabled": true,
+    "idle_timeout_secs": 300,
+    "custom_commands": "rust=rust-analyzer; python=basedpyright-langserver --stdio"
+  }
 }

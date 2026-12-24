@@ -28,16 +28,18 @@ cd ~/code/tern-related
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
-| `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠与 composer 偏好 |
+| `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `scripts/deploy.sh` | 一键部署 |
 | `scripts/doctor.sh` | 检查插件/主题/设置/依赖是否就绪 |
 | `scripts/merge_settings.py` | 设置合并（也供 `--check` 校验） |
+| `docs/domestic-dev-env.md` | 国内镜像加速、pixi 工具、Python/Rust LSP 与常用 AI 技能准备记录 |
 
 ## 前置条件
 
 - macOS、Linux 或 Windows（Windows 上用 Git Bash 运行脚本），已安装 Tern（本仓库在 Tern 1.0.3 验证），并至少启动过一次以生成配置目录。
 - 已在 Tern 中配置好 omp（模型与凭据），Remote Servers 的 AI 面板依赖它。
 - `python3`：DeepSeek 用量脚本与设置合并使用，仅标准库。
+- 语言服务：Python 用 `basedpyright-langserver`（随 `basedpyright` 安装），Rust 用 `rust-analyzer`；`config/settings.patch.json` 已配置 `lsp.custom_commands`。
 - 访问远端服务器所需的 SSH 密钥或 ssh-agent。
 - DeepSeek 小组件需要 API key：在 Tern 启动环境里设置 `DEEPSEEK_API_KEY`（或 `ANTHROPIC_AUTH_TOKEN`），或写进 `~/.zshrc`：
 
@@ -85,6 +87,10 @@ python3 scripts/merge_settings.py config/settings.patch.json "$CONFIG_DIR/settin
 `doctor.sh` 对必需项失败返回非零；DeepSeek API key、omp 配置缺失只作为 warning 提示。
 
 Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`；插件内部已适配 `USERPROFILE`/`APPDATA` 路径与 PowerShell/cmd 的 SSH 参数引用。插件市场目录优先从 jsDelivr 拉取，失败时回退 `raw.githubusercontent.com`，适配 GitHub raw 直连不稳定的网络。
+
+## 国内开发环境
+
+本机 Windows 的国内镜像、pixi 工具、Python/Rust 语言服务与常用 AI 技能准备记录见 [`docs/domestic-dev-env.md`](docs/domestic-dev-env.md)。
 
 ## 更新插件
 
