@@ -1,0 +1,40 @@
+# Plugin Marketplace for Tern
+
+A single Tern plugin that turns the [Awesome Tern](https://github.com/theblazehen/awesome-tern)
+community catalog into an in-Tern marketplace:
+
+- fetches and caches `list.yml` from Awesome Tern (raw GitHub, 6 h TTL)
+- searches names, descriptions, categories, and kinds
+- filters by 全部 / 插件 / 已安装 / 应用 / 其他
+- shows installed state, version, load status, and origin of every plugin
+- installs / updates (`--force`) / uninstalls / unlinks plugins via `tern plugin`
+- lists locally installed plugins that are not in the catalog (`已安装` filter)
+- opens source pages, copies install commands, and shows CLI output
+
+## Open it
+
+- Command palette: **打开插件市场**
+- Widget bar: pin **插件市场** (marketplace/market) in Edit widgets; click it or its
+  card's **打开市场** button
+- Keyboard: `/` or ⌘F focus search, ↑↓ move, Enter/o open source, `i` install or
+  update, `d` remove (then `y` to confirm), `r` refresh, Tab cycle filters
+
+## Files
+
+- `catalog.luau` — Awesome Tern YAML subset parser, install source translation,
+  repo identity matching, text helpers
+- `store.luau` — shared host state: catalog fetch + cache, installed inventory,
+  `tern plugin list --json` scanning, CLI spawn
+- `host.luau` — the `marketplace.market` block UI and operation lifecycle
+- `window.luau` — palette command, widget-bar entry, widget action
+
+Operations survive plugin reloads: a successful install triggers Tern's plugin
+reload, which restarts this block; its saved busy state carries the child PID
+and the new VM finishes the operation through the host `process_exit` event.
+
+## Install during development
+
+```sh
+tern plugin link ~/code/tern-marketplace
+tern plugin reload marketplace
+```

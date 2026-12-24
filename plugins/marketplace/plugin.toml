@@ -1,0 +1,14 @@
+schema = 1
+id = "marketplace"
+name = "Plugin Marketplace"
+version = "0.1.0"
+description = "Browse Awesome Tern and install, update, or remove Tern plugins."
+icon = "cart"
+host = "host.luau"
+window = "window.luau"
+styles = ["marketplace.css"]
+
+[[blocks]]
+id = "market"
+title = "插件市场"
+icon = "cart"

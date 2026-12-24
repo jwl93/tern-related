@@ -1,0 +1,63 @@
+{
+  "theme_dark": "celestial",
+  "theme_light": "tern-hud",
+  "widgets": [
+    {
+      "id": "cpu",
+      "style": "ring"
+    },
+    {
+      "id": "memory",
+      "style": "ring"
+    },
+    {
+      "id": "disk",
+      "style": "capsule"
+    },
+    {
+      "id": "network",
+      "style": "activity"
+    },
+    {
+      "id": "load",
+      "style": "bars"
+    },
+    {
+      "id": "clock",
+      "style": "date"
+    },
+    {
+      "id": "git",
+      "style": "branch"
+    },
+    {
+      "id": "cwd",
+      "style": "leaf"
+    },
+    {
+      "id": "agents",
+      "style": "chips"
+    },
+    {
+      "id": "lsp",
+      "style": "text"
+    },
+    {
+      "id": "deepseek-usage/balance",
+      "style": "text"
+    },
+    {
+      "id": "marketplace/market",
+      "style": "text"
+    },
+    {
+      "id": "remote-servers/servers",
+      "style": "text"
+    }
+  ],
+  "surface_fold_finished": true,
+  "surface_fold_thinking": true,
+  "surface_thought_lines": 5,
+  "keep_composer_open": true,
+  "crash_reports": false
+}

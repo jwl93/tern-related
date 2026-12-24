@@ -1,0 +1,21 @@
+schema = 1
+id = "remote-servers"
+name = "Remote Servers"
+version = "0.6.0"
+description = "Manage remote servers with SSH connections, health checks, diagnostics, and one native omp pane bound to each SSH terminal for direct AI help and terminal control."
+icon = "server"
+host = "host.luau"
+window = "window.luau"
+styles = ["remote-servers.css"]
+
+[[blocks]]
+id = "servers"
+title = "远程服务器"
+icon = "server"
+palette = false
+
+[[blocks]]
+id = "ai-bar"
+title = "AI 问答"
+icon = "sparkle"
+palette = false

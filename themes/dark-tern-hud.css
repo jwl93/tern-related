@@ -1,0 +1,50 @@
+@import "titanium";
+
+/* Compact widgets pinned to the bottom-left of the window */
+footer#widgetbar {
+  position: fixed;
+  top: auto;
+  left: 14px;
+  right: auto;
+  bottom: 14px;
+  width: max-content;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  z-index: 180;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+}
+
+footer#widgetbar > .wg-row {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  padding: 4px 7px;
+  gap: 6px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bg-4) 86%, transparent);
+  box-shadow: 0 0 0 1px var(--l2), 0 8px 24px -10px var(--shade);
+  backdrop-filter: blur(12px);
+  transform: scale(0.84);
+  transform-origin: bottom left;
+  pointer-events: auto;
+}
+
+footer#widgetbar > .wg-row > .wg,
+footer#widgetbar > .wg-row > .wg.carded.next {
+  margin: 0;
+  height: 18px;
+  padding: 0 4px;
+  gap: 3px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+footer#widgetbar > .wg-row > .wg.carded.blank {
+  display: none;
+}

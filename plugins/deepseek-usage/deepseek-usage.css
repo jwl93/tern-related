@@ -1,0 +1,10 @@
+/* Keep the DeepSeek balance/usage widget from shifting its neighbours as the
+   numbers change: reserve the widest text and right-align the value. */
+#widgetbar .wg[data-widget='deepseek-usage/balance'] .wg-v {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+#widgetbar .wg[data-widget='deepseek-usage/balance'] .wg-v::before {
+  content: '¥999.99 · 999M';
+}

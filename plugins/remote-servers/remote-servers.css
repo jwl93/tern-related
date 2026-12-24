@@ -1,0 +1,16 @@
+/* The AI Q&A bar under an SSH terminal: one growing input row and a hint line. */
+.sf-main[data-surface='plugin.remote-servers.ai-bar'] {
+	padding: 12px 12px;
+	gap: 6px;
+	justify-content: flex-start;
+}
+
+.sf-main[data-surface='plugin.remote-servers.ai-bar'] .sf-row {
+	align-items: center;
+	gap: 6px;
+}
+
+.sf-main[data-surface='plugin.remote-servers.ai-bar'] .sf-row > .sf-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
