@@ -696,8 +696,8 @@ local function save_form(state, cx)
 end
 
 local function import_ssh_config(state, cx)
-	local home = tern.getenv("HOME") or ""
-	local path = home .. "/.ssh/config"
+	local home = servers.home()
+	local path = if home ~= "" then home .. "/.ssh/config" else "~/.ssh/config"
 	local okRead, text = pcall(tern.fs.read, path, 512 * 1024)
 	if not okRead or type(text) ~= "string" then
 		local msg = "读取 ~/.ssh/config 失败：" .. tostring(text)
@@ -706,7 +706,7 @@ local function import_ssh_config(state, cx)
 		refresh_all()
 		return
 	end
-	local default_user = tern.getenv("USER") or "root"
+	local default_user = tern.getenv("USER") or tern.getenv("USERNAME") or "root"
 	local candidates = servers.parse_ssh_config(text, default_user)
 	local list = servers.all()
 	local existing: { [string]: boolean } = {}

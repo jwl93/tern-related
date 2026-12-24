@@ -135,16 +135,40 @@ function M.single_line(s: string, max: number?): string
 	return v
 end
 
+function M.home(): string
+	local home = tern.getenv("HOME")
+	if home and home ~= "" then
+		return home
+	end
+	home = tern.getenv("USERPROFILE")
+	if home and home ~= "" then
+		return home
+	end
+	return ""
+end
+
 function M.shell_quote(s: string): string
+	if tern.runtime.os == "windows" then
+		if s ~= "" and string.find(s, "[%s\"'&|<>^%%!()]") == nil then
+			return s
+		end
+		return '"' .. string.gsub(s, '"', '\\"') .. '"'
+	end
 	return "'" .. string.gsub(s, "'", "'\\''") .. "'"
 end
 
 function M.expand_home(path: string): string
 	local p = M.trim(path or "")
-	if p == "~" or string.sub(p, 1, 2) == "~/" then
-		local home = tern.getenv("HOME") or ""
+	if p == "~" then
+		local home = M.home()
 		if home ~= "" then
-			return home .. string.sub(p, 2)
+			return home
+		end
+	elseif string.sub(p, 1, 2) == "~/" or string.sub(p, 1, 2) == "~\\" then
+		local home = M.home()
+		if home ~= "" then
+			local sep = if tern.runtime.os == "windows" then "\\" else "/"
+			return home .. sep .. string.sub(p, 3)
 		end
 	end
 	return p
@@ -374,7 +398,7 @@ function M.ssh_probe_command(server: any): string
 	for _, a in ipairs(args) do
 		table.insert(quoted, M.shell_quote(a))
 	end
-	table.insert(quoted, "'sh -s'")
+	table.insert(quoted, M.shell_quote("sh -s"))
 	return table.concat(quoted, " ")
 end
 
@@ -393,7 +417,7 @@ function M.ai_context(server: any, health_info: any, diag: any, kind: string): s
 	if type(server.identityFile) == "string" and server.identityFile ~= "" then
 		table.insert(lines, "- 私钥文件：" .. server.identityFile)
 	end
-	table.insert(lines, "- 本机免密 SSH 命令示例：`" .. M.ssh_command(server) .. " 'hostname'`")
+	table.insert(lines, "- 本机免密 SSH 命令示例：`" .. M.ssh_command(server) .. " " .. M.shell_quote("hostname") .. "`")
 	table.insert(lines, "")
 
 	table.insert(lines, "## 健康检查")

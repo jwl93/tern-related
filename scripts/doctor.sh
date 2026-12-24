@@ -13,6 +13,7 @@ warn() { printf '! %s\n' "$*"; WARNS=$((WARNS + 1)); }
 fail() { printf '✗ %s\n' "$*"; FAILS=$((FAILS + 1)); }
 
 CONFIG_DIR="$(detect_config_dir || true)"
+USER_HOME="$(user_home)"
 TERN_BIN="$(detect_tern_bin || true)"
 PYTHON_BIN="$(detect_python_bin || true)"
 OMP_BIN="$(detect_omp_bin || true)"
@@ -45,10 +46,10 @@ else
 	warn "omp not found (needed for the AI panes in Remote Servers)"
 fi
 
-if [[ -f "$HOME/.omp/agent/config.yml" ]]; then
-	ok "omp config: $HOME/.omp/agent/config.yml"
+if [[ -f "$USER_HOME/.omp/agent/config.yml" ]]; then
+	ok "omp config: $USER_HOME/.omp/agent/config.yml"
 else
-	warn "omp config missing: $HOME/.omp/agent/config.yml (configure omp before using AI panes)"
+	warn "omp config missing: $USER_HOME/.omp/agent/config.yml (configure omp before using AI panes)"
 fi
 
 if command -v ssh >/dev/null 2>&1; then
@@ -122,7 +123,7 @@ fi
 
 if [[ -n "${DEEPSEEK_API_KEY:-}" || -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
 	ok "DeepSeek API key: present in environment"
-elif [[ -f "$HOME/.zshrc" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(DEEPSEEK_API_KEY|ANTHROPIC_AUTH_TOKEN)[[:space:]]*=' "$HOME/.zshrc"; then
+elif [[ -f "$USER_HOME/.zshrc" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(DEEPSEEK_API_KEY|ANTHROPIC_AUTH_TOKEN)[[:space:]]*=' "$USER_HOME/.zshrc"; then
 	ok "DeepSeek API key: present in ~/.zshrc"
 else
 	warn "DeepSeek API key not found (set DEEPSEEK_API_KEY in Tern's environment or ~/.zshrc)"

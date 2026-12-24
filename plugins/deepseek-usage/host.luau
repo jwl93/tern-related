@@ -9,8 +9,8 @@
 local widget = require("./widget")
 
 local REFRESH_MS = 60000
-local HOME = tern.getenv("HOME") or ""
-local ZSHRC = HOME .. "/.zshrc"
+local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
+local ZSHRC = if HOME ~= "" then HOME .. "/.zshrc" else ""
 
 type Snapshot = {
 	balance: string?,
@@ -67,6 +67,9 @@ local function loadKey(): string?
 		if v and v ~= "" then
 			return v
 		end
+	end
+	if ZSHRC == "" then
+		return nil
 	end
 	local ok, text = pcall(tern.fs.read, ZSHRC, 512 * 1024)
 	if ok and type(text) == "string" then
@@ -154,9 +157,19 @@ local function pollBalance()
 	end
 end
 
+local function python_bin(): string
+	if tern.runtime.os == "windows" then
+		return "python"
+	end
+	if tern.fs.exists("/usr/bin/python3") then
+		return "/usr/bin/python3"
+	end
+	return "python3"
+end
+
 local function pollUsage()
 	local script = (tern.plugin and tern.plugin.dir or ".") .. "/usage.py"
-	local python = if tern.fs.exists("/usr/bin/python3") then "/usr/bin/python3" else "python3"
+	local python = python_bin()
 	local ok, err = pcall(tern.process.run, { python, script }, { timeout_ms = 20000 }, function(result)
 		if result.status ~= 0 then
 			local detail = trim(result.stderr or "")

@@ -34,7 +34,7 @@ def sessions_root():
     override = os.environ.get("OMP_SESSION_DIR")
     if override:
         return override
-    home = os.environ.get("HOME") or os.path.expanduser("~")
+    home = os.environ.get("HOME") or os.environ.get("USERPROFILE") or os.path.expanduser("~")
     return os.path.join(home, ".omp", "agent", "sessions")
 
 

@@ -6,7 +6,13 @@ local catalog = require("./catalog")
 
 local M = {}
 
-local CATALOG_URL = "https://raw.githubusercontent.com/theblazehen/awesome-tern/main/list.yml"
+-- raw.githubusercontent.com is blocked or flaky on some networks (notably
+-- mainland China); jsDelivr serves the same branch and is reachable directly.
+local CATALOG_URLS = {
+	"https://cdn.jsdelivr.net/gh/theblazehen/awesome-tern@main/list.yml",
+	"https://raw.githubusercontent.com/theblazehen/awesome-tern/main/list.yml",
+}
+local CATALOG_URL = CATALOG_URLS[1]
 local CATALOG_TTL = 6 * 3600
 local CATALOG_TIMEOUT_MS = 20000
 local INSTALLED_TIMEOUT_MS = 20000
@@ -43,14 +49,14 @@ local function config_dir(): string
 	if explicit and explicit ~= "" then
 		return explicit
 	end
-	local home = tern.getenv("HOME") or ""
+	local home = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
 	local osname = tern.runtime.os
 	if osname == "macos" then
 		return home .. "/Library/Application Support/Tern"
 	elseif osname == "windows" then
 		local appdata = tern.getenv("APPDATA")
 		if appdata and appdata ~= "" then
-			return appdata .. "\\Tern"
+			return appdata .. "/Tern"
 		end
 		return home .. "/AppData/Roaming/Tern"
 	end
@@ -69,6 +75,16 @@ local function tern_bin(): string
 	local explicit = tern.getenv("TERN_BIN")
 	if explicit and explicit ~= "" then
 		return explicit
+	end
+	if tern.runtime.os == "windows" then
+		local local_app = tern.getenv("LOCALAPPDATA")
+		if local_app and local_app ~= "" then
+			local exe = local_app .. "/Programs/Tern/tern.exe"
+			if tern.fs.exists(exe) then
+				return exe
+			end
+		end
+		return "tern"
 	end
 	if tern.runtime.os == "macos" then
 		local app = "/Applications/Tern.app/Contents/MacOS/tern"
@@ -153,7 +169,8 @@ function M.installed_error(): string?
 end
 
 local function norm_path(p: any): string
-	local s = string.gsub(tostring(p or ""), "^/+", "")
+	local s = string.gsub(tostring(p or ""), "\\", "/")
+	s = string.gsub(s, "^/+", "")
 	s = string.gsub(s, "/+$", "")
 	return string.lower(s)
 end
@@ -275,6 +292,42 @@ function M.load_cache()
 	save_summary()
 end
 
+local function fetch_catalog(index: number, last_error: string?)
+	local url = CATALOG_URLS[index]
+	if url == nil then
+		catalog_state.loading = false
+		catalog_state.error = last_error or "无响应"
+		save_summary()
+		M.notify()
+		return
+	end
+	local ok, err = pcall(tern.fetch, url, { timeout_ms = CATALOG_TIMEOUT_MS }, function(res)
+		if not res or res.error ~= nil or res.status ~= 200 then
+			local reason = if res and res.error ~= nil then tostring(res.error)
+				elseif res then "HTTP " .. tostring(res.status)
+				else "无响应"
+			fetch_catalog(index + 1, reason)
+			return
+		end
+		local okp, entries = pcall(catalog.parse, res.body or "")
+		if not okp or type(entries) ~= "table" or #entries == 0 then
+			fetch_catalog(index + 1, "目录内容无法解析")
+			return
+		end
+		catalog_state.loading = false
+		catalog_state.text = res.body
+		catalog_state.entries = entries
+		catalog_state.fetchedAt = now()
+		catalog_state.error = nil
+		pcall(tern.kv.set, "catalog", { text = res.body, fetchedAt = catalog_state.fetchedAt })
+		save_summary()
+		M.notify()
+	end)
+	if not ok then
+		fetch_catalog(index + 1, tostring(err))
+	end
+end
+
 function M.ensure_catalog(force: boolean?)
 	local t = now()
 	if catalog_state.loading then
@@ -292,39 +345,7 @@ function M.ensure_catalog(force: boolean?)
 	catalog_state.error = nil
 	catalog_state.lastAttempt = t
 	M.notify()
-
-	local ok, err = pcall(tern.fetch, CATALOG_URL, { timeout_ms = CATALOG_TIMEOUT_MS }, function(res)
-		catalog_state.loading = false
-		if not res or res.error ~= nil or res.status ~= 200 then
-			local reason = if res and res.error ~= nil then tostring(res.error)
-				elseif res then "HTTP " .. tostring(res.status)
-				else "无响应"
-			catalog_state.error = reason
-			save_summary()
-			M.notify()
-			return
-		end
-		local okp, entries = pcall(catalog.parse, res.body or "")
-		if not okp or type(entries) ~= "table" or #entries == 0 then
-			catalog_state.error = "目录内容无法解析"
-			save_summary()
-			M.notify()
-			return
-		end
-		catalog_state.text = res.body
-		catalog_state.entries = entries
-		catalog_state.fetchedAt = now()
-		catalog_state.error = nil
-		pcall(tern.kv.set, "catalog", { text = res.body, fetchedAt = catalog_state.fetchedAt })
-		save_summary()
-		M.notify()
-	end)
-	if not ok then
-		catalog_state.loading = false
-		catalog_state.error = tostring(err)
-		save_summary()
-		M.notify()
-	end
+	fetch_catalog(1, nil)
 end
 
 local function parse_installed_json(stdout: string)

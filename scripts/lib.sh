@@ -12,6 +12,14 @@ detect_config_dir() {
 		Linux)
 			printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/tern"
 			;;
+		Windows_NT | MINGW* | MSYS* | CYGWIN*)
+			if [[ -n "${APPDATA:-}" ]]; then
+				printf '%s\n' "$APPDATA/Tern"
+				return
+			fi
+			echo "Unsupported platform: $(uname -s). Set TERN_CONFIG_DIR to Tern's config directory." >&2
+			return 1
+			;;
 		*)
 			echo "Unsupported platform: $(uname -s). Set TERN_CONFIG_DIR to Tern's config directory." >&2
 			return 1
@@ -39,6 +47,19 @@ detect_tern_bin() {
 	return 1
 }
 
+# HOME is not always exported (e.g. Windows Git Bash); fall back to USERPROFILE.
+user_home() {
+	if [[ -n "${HOME:-}" ]]; then
+		printf '%s\n' "$HOME"
+		return
+	fi
+	if [[ -n "${USERPROFILE:-}" ]]; then
+		printf '%s\n' "$USERPROFILE"
+		return
+	fi
+	printf '%s\n' ~
+}
+
 detect_python_bin() {
 	if [[ -n "${PYTHON_BIN:-}" ]]; then
 		printf '%s\n' "$PYTHON_BIN"
@@ -60,8 +81,9 @@ detect_omp_bin() {
 	config_dir="$(detect_config_dir 2>/dev/null || true)"
 	for candidate in \
 		"$config_dir/omp/bin/omp" \
-		"$HOME/Library/Application Support/Tern/omp/bin/omp" \
-		"${XDG_CONFIG_HOME:-$HOME/.config}/tern/omp/bin/omp"; do
+		"${LOCALAPPDATA:-}/Tern/omp/bin/omp" \
+		"$(user_home)/Library/Application Support/Tern/omp/bin/omp" \
+		"${XDG_CONFIG_HOME:-$(user_home)/.config}/tern/omp/bin/omp"; do
 		if [[ -n "$candidate" && -x "$candidate" ]]; then
 			printf '%s\n' "$candidate"
 			return

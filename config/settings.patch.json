@@ -19,8 +19,8 @@
       "style": "activity"
     },
     {
-      "id": "load",
-      "style": "bars"
+      "id": "gpu",
+      "style": "ring"
     },
     {
       "id": "clock",
