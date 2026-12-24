@@ -28,8 +28,12 @@ check fast.
 - Palette commands: **打开远程服务器**, **快速连接远程服务器…** and
   **让 AI 生成远程命令…**.
 - **Terminal-bound omp**: every SSH connection opened by the plugin gets exactly
-  one native omp agent pane below the terminal (terminal 62%, omp 38%; the
-  terminal keeps focus). The omp pane is bound to that terminal pane ID and
+  one native omp agent pane below the terminal (the terminal keeps focus). The
+  manager split and tab launches reuse the user's current/last remote-layout
+  sizes: the manager-vs-terminal width share and the terminal-vs-omp height
+  share are captured from the existing layout and updated whenever a divider is
+  dragged. They fall back to terminal 62% / omp 38% only before a layout exists.
+  The omp pane is bound to that terminal pane ID and
   told how to read and drive it with `tern capture`, `tern run` and `tern send`.
   Talk to omp directly in that pane; follow-up questions stay in the same
   session, and no extra omp or answer pane is opened per question. The mapping

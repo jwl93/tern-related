@@ -7,11 +7,23 @@ local BLOCK_KIND = servers.BLOCK_KIND
 local TITLE_PREFIX = "远程服务器"
 local TERMINAL_RATIO = 0.62
 local BAR_RATIO = 0.34
+local RATIO_ANCHOR_KEY = "layout:manager_ratio"
+local RATIO_TERMINAL_KEY = "layout:terminal_ratio"
 
 local ssh_panes: { [string]: number } = {}
 local find_lca_split: any
+local capture_layout_ratios: any
+local set_pane_share: any
 local set_ai_layout_ratios: any
 local set_omp_layout_ratio: any
+
+local function valid_ratio(value: any): number?
+	local n = tonumber(value)
+	if n and n > 0 and n < 1 then
+		return n
+	end
+	return nil
+end
 
 local function toast_error(cx, text: string, sub: string?)
 	pcall(function()
@@ -20,6 +32,7 @@ local function toast_error(cx, text: string, sub: string?)
 end
 
 local function open_manager(cx)
+	pcall(capture_layout_ratios, cx)
 	for _, pane in cx.session:panes() do
 		if type(pane) == "table" and type(pane.title) == "string"
 			and string.sub(pane.title, 1, #TITLE_PREFIX) == TITLE_PREFIX then
@@ -85,14 +98,18 @@ local function find_tab_omp(cx, terminalPane: number?): number?
 		if type(row) == "table" and type(row.pane) == "number" and row.pane ~= terminalPane then
 			local cmd = tostring(row.command or row.agent_command or "")
 			if string.find(cmd, "omp", 1, true) and cx.session:tab_of(row.pane) == tab then
-				return row.pane
+				local bound = tern.kv.get("ai_omp_rev:" .. tostring(row.pane))
+				local boundTerminal = type(bound) == "table" and tonumber(bound.terminal) or nil
+				if not (boundTerminal and boundTerminal ~= terminalPane and cx.session:pane(boundTerminal)) then
+					return row.pane
+				end
 			end
 		end
 	end
 	return nil
 end
 
-local function attach_omp_pane(cx, server: any, terminalPane: number?): number?
+local function attach_omp_pane(cx, server: any, terminalPane: number?, terminalRatio: number?): number?
 	if not terminalPane or not cx.session:pane(terminalPane) then
 		return nil
 	end
@@ -131,7 +148,7 @@ local function attach_omp_pane(cx, server: any, terminalPane: number?): number?
 		cx.layout:move(agent, terminalPane, "down", { focus = false })
 	end)
 	pcall(function()
-		set_omp_layout_ratio(cx, terminalPane, agent, TERMINAL_RATIO)
+		set_omp_layout_ratio(cx, terminalPane, agent, terminalRatio)
 	end)
 	pcall(function()
 		cx.layout:focus(terminalPane)
@@ -140,6 +157,10 @@ local function attach_omp_pane(cx, server: any, terminalPane: number?): number?
 end
 
 local function launch_tab(cx, server: any)
+	local okRatios, ratios = pcall(capture_layout_ratios, cx)
+	if not okRatios then
+		ratios = nil
+	end
 	local pane = cx.layout:new_tab({
 		command = servers.ssh_command(server),
 	}, { focus = true })
@@ -148,7 +169,7 @@ local function launch_tab(cx, server: any)
 		return nil
 	end
 	remember_ssh_pane(server, pane)
-	attach_omp_pane(cx, server, pane)
+	attach_omp_pane(cx, server, pane, ratios and ratios.terminal)
 	local okTab, tab = pcall(function()
 		return cx.session:tab_of(pane)
 	end)
@@ -166,10 +187,20 @@ local function launch_split(cx, server: any, target: number?)
 		command = servers.ssh_command(server),
 	}
 	if anchor and cx.session:pane(anchor) then
+		local okRatios, ratios = pcall(capture_layout_ratios, cx, cx.session:tab_of(anchor))
+		if not okRatios then
+			ratios = nil
+		end
 		local pane = cx.layout:split(anchor, "right", launch)
 		if pane then
 			remember_ssh_pane(server, pane)
-			attach_omp_pane(cx, server, pane)
+			if ratios and ratios.anchor then
+				pcall(set_pane_share, cx, anchor, pane, "right", anchor, ratios.anchor)
+			end
+			attach_omp_pane(cx, server, pane, ratios and ratios.terminal)
+			if ratios and ratios.anchor then
+				pcall(set_pane_share, cx, anchor, pane, "right", anchor, ratios.anchor)
+			end
 			return pane
 		end
 	end
@@ -435,12 +466,155 @@ function find_lca_split(node: any, a: number?, b: number?, dir: string): any
 	return nil
 end
 
-function set_omp_layout_ratio(cx, terminalPane: number?, agentPane: number?, ratio: number?): boolean
-	if not (terminalPane and agentPane) then
+local function pane_share(split: any, paneId: number?): number?
+	if type(split) ~= "table" then
+		return nil
+	end
+	local ratio = valid_ratio(split.ratio)
+	if not ratio then
+		return nil
+	end
+	if tree_contains(split[1], paneId) then
+		return ratio
+	end
+	if tree_contains(split[2], paneId) then
+		return 1 - ratio
+	end
+	return nil
+end
+
+local function is_manager_pane(pane: any): boolean
+	return type(pane) == "table"
+		and type(pane.title) == "string"
+		and string.sub(pane.title, 1, #TITLE_PREFIX) == TITLE_PREFIX
+end
+
+local function is_remote_terminal_pane(cx, pane: any): boolean
+	if type(pane) ~= "table" or not pane.pane then
 		return false
 	end
-	local tab = cx.session:tab_of(terminalPane)
+	if tern.kv.get("ssh_terminal_rev:" .. tostring(pane.pane)) ~= nil then
+		return true
+	end
+	return pane.program == "ssh"
+end
+
+local function bound_omp_in_tab(cx, tab: number, terminalPane: number): number?
+	local agent = tonumber(tern.kv.get("ai_omp:" .. tostring(terminalPane)))
+	if agent and cx.session:pane(agent) and cx.session:tab_of(agent) == tab then
+		return agent
+	end
+	local found = find_tab_omp(cx, terminalPane)
+	if found and cx.session:tab_of(found) == tab then
+		return found
+	end
+	return nil
+end
+
+local function tab_ratios(cx, tab: number?): (number?, number?)
 	if not tab then
+		return nil, nil
+	end
+	local okLayout, layout = pcall(function()
+		return cx.session:layout(tab)
+	end)
+	if not okLayout or type(layout) ~= "table" or type(layout.root) ~= "table" then
+		return nil, nil
+	end
+	local manager: number? = nil
+	local terminals: { any } = {}
+	local okPanes, panes = pcall(function()
+		return cx.session:panes()
+	end)
+	if not okPanes or type(panes) ~= "table" then
+		return nil, nil
+	end
+	for _, p in ipairs(panes) do
+		if type(p) == "table" and p.pane and cx.session:tab_of(p.pane) == tab then
+			if is_manager_pane(p) then
+				manager = p.pane
+			elseif is_remote_terminal_pane(cx, p) then
+				table.insert(terminals, {
+					pane = p.pane,
+					omp = bound_omp_in_tab(cx, tab, p.pane),
+				})
+			end
+		end
+	end
+	local anchorRatio: number? = nil
+	local terminalRatio: number? = nil
+	for _, term in ipairs(terminals) do
+		if manager and not anchorRatio then
+			local right = find_lca_split(layout.root, manager, term.pane, "right")
+			if right then
+				anchorRatio = pane_share(right, manager)
+			end
+		end
+		if term.omp and not terminalRatio then
+			local down = find_lca_split(layout.root, term.pane, term.omp, "down")
+			if down then
+				terminalRatio = pane_share(down, term.pane)
+			end
+		end
+		if anchorRatio and terminalRatio then
+			break
+		end
+	end
+	return anchorRatio, terminalRatio
+end
+
+function capture_layout_ratios(cx, preferredTab: number?)
+	local anchorRatio: number? = nil
+	local terminalRatio: number? = nil
+	local seen: { [number]: boolean } = {}
+	local function take(tab: number?): boolean
+		if not tab or seen[tab] then
+			return anchorRatio ~= nil and terminalRatio ~= nil
+		end
+		seen[tab] = true
+		local a, t = tab_ratios(cx, tab)
+		if not anchorRatio and a then
+			anchorRatio = a
+		end
+		if not terminalRatio and t then
+			terminalRatio = t
+		end
+		return anchorRatio ~= nil and terminalRatio ~= nil
+	end
+	local focused = cx.session:focused()
+	local preferred = tonumber(preferredTab) or (focused and cx.session:tab_of(focused))
+	if not take(preferred) then
+		local okPanes, panes = pcall(function()
+			return cx.session:panes()
+		end)
+		if okPanes and type(panes) == "table" then
+			for _, p in ipairs(panes) do
+				local tab = type(p) == "table" and p.pane and cx.session:tab_of(p.pane)
+				if tab and take(tab) then
+					break
+				end
+			end
+		end
+	end
+	if anchorRatio then
+		tern.kv.set(RATIO_ANCHOR_KEY, anchorRatio)
+	end
+	if terminalRatio then
+		tern.kv.set(RATIO_TERMINAL_KEY, terminalRatio)
+	end
+	return {
+		anchor = valid_ratio(tern.kv.get(RATIO_ANCHOR_KEY)) or anchorRatio,
+		terminal = valid_ratio(tern.kv.get(RATIO_TERMINAL_KEY)) or terminalRatio,
+	}
+end
+
+function set_pane_share(cx, a: number?, b: number?, dir: string, paneId: number?, share: number?): boolean
+	local target = valid_ratio(share)
+	if not (a and b and paneId and target) then
+		return false
+	end
+	local tab = cx.session:tab_of(a)
+	if not tab or cx.session:tab_of(b) ~= tab then
 		return false
 	end
 	local okLayout, layout = pcall(function()
@@ -449,13 +623,31 @@ function set_omp_layout_ratio(cx, terminalPane: number?, agentPane: number?, rat
 	if not okLayout or type(layout) ~= "table" or type(layout.root) ~= "table" then
 		return false
 	end
-	local down = find_lca_split(layout.root, terminalPane, agentPane, "down")
-	if not down or not down.id then
+	local split = find_lca_split(layout.root, a, b, dir)
+	if not split or not split.id then
+		return false
+	end
+	local firstShare: number? = nil
+	if tree_contains(split[1], paneId) then
+		firstShare = target
+	elseif tree_contains(split[2], paneId) then
+		firstShare = 1 - target
+	else
 		return false
 	end
 	return pcall(function()
-		cx.layout:set_ratio(tab, down.id, ratio or TERMINAL_RATIO)
+		cx.layout:set_ratio(tab, split.id, firstShare)
 	end)
+end
+
+function set_omp_layout_ratio(cx, terminalPane: number?, agentPane: number?, ratio: number?): boolean
+	if not (terminalPane and agentPane) then
+		return false
+	end
+	local target = valid_ratio(ratio)
+		or valid_ratio(tern.kv.get(RATIO_TERMINAL_KEY))
+		or TERMINAL_RATIO
+	return set_pane_share(cx, terminalPane, agentPane, "down", terminalPane, target)
 end
 
 function set_ai_layout_ratios(cx, terminalPane: number?, barPane: number?, agentPane: number?): boolean
@@ -872,6 +1064,21 @@ tern.route.link(function(link, cx)
 		return { handled = true }
 	end
 	return nil
+end)
+
+tern.on("window_start", function(cx)
+	pcall(capture_layout_ratios, cx)
+end)
+
+tern.on("focus", function(ev, cx)
+	if valid_ratio(tern.kv.get(RATIO_ANCHOR_KEY)) and valid_ratio(tern.kv.get(RATIO_TERMINAL_KEY)) then
+		return
+	end
+	pcall(capture_layout_ratios, cx, tonumber(ev and ev.tab))
+end)
+
+tern.on("split_resized", function(ev, cx)
+	pcall(capture_layout_ratios, cx, tonumber(ev and ev.tab))
 end)
 
 tern.on("pane_closed", function(ev, cx)
