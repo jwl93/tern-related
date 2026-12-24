@@ -4,3 +4,4 @@
 *.luau text eol=lf
 *.css text eol=lf
 *.md text eol=lf
+config/omp.patch text eol=lf

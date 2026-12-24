@@ -1,0 +1,110 @@
+/* Floating command HUD, top-right over the stage. Tern scopes entry styles to
+   .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
+.hud {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 380px;
+	max-width: calc(100vw - 64px);
+	padding: 8px 10px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
+	box-shadow:
+		0 0 0 1px var(--l2, rgba(255, 255, 255, 0.1)),
+		0 8px 24px -10px var(--shade, rgba(0, 0, 0, 0.6));
+	backdrop-filter: blur(12px);
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--t2, #b8bcc4);
+	pointer-events: none;
+	user-select: none;
+}
+
+.hud.hidden {
+	display: none;
+}
+
+.hud-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.hud-title {
+	flex: none;
+	font-weight: 600;
+	color: var(--t1, #e7e9ec);
+	letter-spacing: 0.02em;
+}
+
+.hud-state {
+	margin-left: auto;
+	flex: none;
+	font-size: 11px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+}
+
+.hud-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.hud-row {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+}
+
+.hud-row.hidden {
+	display: none;
+}
+
+.hud-st {
+	flex: none;
+	width: 12px;
+	text-align: center;
+	font-size: 11px;
+}
+
+.hud-cmd {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-family: var(--mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+	color: var(--t2, #b8bcc4);
+}
+
+.hud-took {
+	flex: none;
+	font-size: 11px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+}
+
+.hud-row.tone-run .hud-st {
+	color: var(--accent, #6ea8fe);
+}
+
+.hud-row.tone-ok .hud-st {
+	color: var(--ok, #5ccf8a);
+}
+
+.hud-row.tone-err .hud-st {
+	color: var(--bad, #f07178);
+}
+
+.hud-row.tone-dim .hud-st {
+	color: var(--t4, #7a808a);
+}
+
+.hud-row.tone-run .hud-cmd {
+	color: var(--t1, #e7e9ec);
+	font-weight: 500;
+}

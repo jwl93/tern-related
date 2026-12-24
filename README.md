@@ -16,7 +16,8 @@ cd ~/code/tern-related
 1. 通过 `tern plugin install <dir> --force` 安装或更新 `plugins/` 下的全部插件。
 2. 复制 `themes/*.css` 到 Tern 配置目录的 `themes/`。
 3. 把 `config/settings.patch.json` 合并进 `settings.json`，只覆盖 patch 中的键；修改前备份为 `settings.json.bak.<时间>`。
-4. 保留机器相关设置（如 `start_folder`、`carly`、`plugins_disabled`）。
+4. 若找到 omp（`PATH`、Tern 自带目录或 `OMP_BIN`），按 `config/omp.patch` 逐项执行 `omp config set`，并复制 `config/TITLE_SYSTEM.md` 到 omp 配置目录；有变化时备份为 `config.yml.bak.<时间>` / `TITLE_SYSTEM.md.bak.<时间>`。
+5. 保留机器相关设置（如 Tern 的 `start_folder`、`carly`、`plugins_disabled`，omp 的 `shellPath`、`modelRoles`、`setupVersion`）。
 
 部署后重启 Tern，或在命令面板执行 **Reload settings**、**Reload plugins** 让设置生效。
 
@@ -26,18 +27,35 @@ cd ~/code/tern-related
 | --- | --- |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
+| `plugins/omp-commands/` | 右上角固定悬浮面板：显示当前 omp 会话最近 5 条执行命令与耗时 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
+| `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
+| `config/TITLE_SYSTEM.md` | omp 会话自动标题的中文规则（全局），项目可用 `<项目>/.omp/TITLE_SYSTEM.md` 覆盖 |
 | `scripts/deploy.sh` | 一键部署 |
-| `scripts/doctor.sh` | 检查插件/主题/设置/依赖是否就绪 |
+| `scripts/doctor.sh` | 检查插件/主题/设置/omp 设置/标题规则/依赖是否就绪 |
 | `scripts/merge_settings.py` | 设置合并（也供 `--check` 校验） |
 | `docs/domestic-dev-env.md` | 国内镜像加速、pixi 工具、Python/Rust LSP 与常用 AI 技能准备记录 |
+
+## omp 便携设置
+
+`deploy.sh` 只设置 `config/omp.patch` 中列出的键，不改动 `shellPath`、`modelRoles`、`setupVersion` 等本机配置：
+
+| 键 | 值 | 作用 |
+| --- | --- | --- |
+| `hideThinkingBlock` | `true` | 不在输出中显示思考块（模型仍会思考） |
+| `display.toolActivity` | `hidden` | 聊天流不渲染工具/命令卡片，改由 `plugins/omp-commands/` 右上角悬浮面板展示最近 5 条命令 |
+| `composer.predictions` | `false` | 每轮结束不再额外发一次全上下文预测请求 |
+| `recap.enabled` | `false` | 空闲后不生成 LLM 摘要卡片 |
+| `computer.enabled` | `true` | 启用 Eval `computer` 桌面控制 prelude（截图、键鼠、无障碍）；当前 `tools.approvalMode` 为 yolo 时键鼠操作不会弹确认，注意只在可信任务中使用 |
+
+`config/TITLE_SYSTEM.md` 要求自动会话标题用简体中文、3–10 字概括主题。它只覆盖自动标题提示词，不影响 `SYSTEM.md` / `APPEND_SYSTEM.md`；新会话生效。
 
 ## 前置条件
 
 - macOS、Linux 或 Windows（Windows 上用 Git Bash 运行脚本），已安装 Tern（本仓库在 Tern 1.0.3 验证），并至少启动过一次以生成配置目录。
-- 已在 Tern 中配置好 omp（模型与凭据），Remote Servers 的 AI 面板依赖它。
+- 已在 Tern 中配置好 omp（模型与凭据），Remote Servers 的 AI 面板和 `config/omp.patch` 依赖它；`deploy.sh` 和 `doctor.sh` 会依次从 `PATH`、Tern 自带目录查找，也可用 `OMP_BIN=/path/to/omp` 指定。
 - `python3`：DeepSeek 用量脚本与设置合并使用，仅标准库。
 - 语言服务：Python 用 `basedpyright-langserver`（随 `basedpyright` 安装），Rust 用 `rust-analyzer`；`config/settings.patch.json` 已配置 `lsp.custom_commands`。
 - 访问远端服务器所需的 SSH 密钥或 ssh-agent。
@@ -54,7 +72,7 @@ export DEEPSEEK_API_KEY='sk-...'
 这些属于机器或私密数据，部署脚本不复制：
 
 - API key、`~/.ssh` 密钥
-- `start_folder`、`carly.model` 等机器相关设置
+- `start_folder`、`carly.model` 等机器相关设置，omp 的 `shellPath`、`modelRoles`、`setupVersion`
 - 插件运行时 KV：远端服务器列表、诊断缓存、DeepSeek 用量快照
 - 插件 `plugin-data/` 与日志
 
@@ -84,7 +102,7 @@ cp themes/*.css "$CONFIG_DIR/themes/"
 python3 scripts/merge_settings.py config/settings.patch.json "$CONFIG_DIR/settings.json"
 ```
 
-`doctor.sh` 对必需项失败返回非零；DeepSeek API key、omp 配置缺失只作为 warning 提示。
+`doctor.sh` 对必需项失败返回非零；DeepSeek API key、omp 或 omp 配置缺失只作为 warning 提示，找到 omp 后会校验 `config/omp.patch` 的每个键与 `TITLE_SYSTEM.md`。
 
 Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`；插件内部已适配 `USERPROFILE`/`APPDATA` 路径与 PowerShell/cmd 的 SSH 参数引用。插件市场目录优先从 jsDelivr 拉取，失败时回退 `raw.githubusercontent.com`，适配 GitHub raw 直连不稳定的网络。
 

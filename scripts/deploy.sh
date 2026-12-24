@@ -6,9 +6,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "$ROOT/scripts/lib.sh"
 
-CONFIG_DIR="$(detect_config_dir)"
-TERN_BIN="$(detect_tern_bin || true)"
-PYTHON_BIN="$(detect_python_bin || true)"
+ CONFIG_DIR="$(detect_config_dir)"
+ TERN_BIN="$(detect_tern_bin || true)"
+ PYTHON_BIN="$(detect_python_bin || true)"
+ OMP_BIN="$(detect_omp_bin || true)"
 
 if [[ -z "$TERN_BIN" || ! -x "$TERN_BIN" ]]; then
 	echo "error: Tern CLI not found. Install Tern, or set TERN_BIN=/path/to/tern." >&2
@@ -41,13 +42,68 @@ for plugin_dir in "$ROOT"/plugins/*; do
 		echo "Unlinking dev-linked plugin $id"
 		"$TERN_BIN" plugin unlink "$id"
 	fi
-	"$TERN_BIN" plugin install "$plugin_dir" --force
+	# Each install reloads the daemon; on Windows the next copy can race a
+	# plugin file the reload still has open (os error 32), so retry.
+	installed=0
+	for attempt in 1 2 3 4 5; do
+		if "$TERN_BIN" plugin install "$plugin_dir" --force; then
+			installed=1
+			break
+		fi
+		echo "plugin install $id failed (attempt $attempt); retrying…" >&2
+		sleep 1
+	done
+	if [[ "$installed" != "1" ]]; then
+		echo "error: failed to install plugin $id" >&2
+		exit 1
+	fi
+	sleep 0.5
 done
 
 cp "$ROOT"/themes/*.css "$THEME_DIR/"
 echo "Installed themes: dark-tern-hud.css, light-tern-hud.css"
 
-"$PYTHON_BIN" "$ROOT/scripts/merge_settings.py" "$PATCH" "$SETTINGS"
+ "$PYTHON_BIN" "$ROOT/scripts/merge_settings.py" "$PATCH" "$SETTINGS"
+
+OMP_PATCH="$ROOT/config/omp.patch"
+OMP_TITLE="$ROOT/config/TITLE_SYSTEM.md"
+if [[ -n "$OMP_BIN" && -x "$OMP_BIN" ]]; then
+	OMP_AGENT_DIR="$("$OMP_BIN" config path 2>/dev/null | tr -d '\r\n' || true)"
+	if [[ -z "$OMP_AGENT_DIR" ]]; then
+		echo "error: cannot read omp config path (set OMP_BIN=/path/to/omp)." >&2
+		exit 1
+	fi
+	mkdir -p "$OMP_AGENT_DIR"
+	omp_changed=0
+	while IFS='=' read -r key value || [[ -n "$key" ]]; do
+		[[ -z "$key" || "$key" == \#* ]] && continue
+		current="$("$OMP_BIN" config get "$key" 2>/dev/null | tr -d '\r\n' || true)"
+		if [[ "$current" != "$value" ]]; then
+			omp_changed=1
+		fi
+	done < "$OMP_PATCH"
+	if [[ "$omp_changed" == "1" && -f "$OMP_AGENT_DIR/config.yml" ]]; then
+		omp_backup="$OMP_AGENT_DIR/config.yml.bak.$(date +%Y%m%d-%H%M%S)"
+		cp -p "$OMP_AGENT_DIR/config.yml" "$omp_backup"
+		echo "Backed up omp config to $omp_backup"
+	fi
+	while IFS='=' read -r key value || [[ -n "$key" ]]; do
+		[[ -z "$key" || "$key" == \#* ]] && continue
+		"$OMP_BIN" config set "$key" "$value" >/dev/null
+	done < "$OMP_PATCH"
+	echo "Applied omp portable settings: $OMP_AGENT_DIR/config.yml"
+	if [[ -f "$OMP_TITLE" ]]; then
+		if [[ -f "$OMP_AGENT_DIR/TITLE_SYSTEM.md" ]] && ! cmp -s "$OMP_TITLE" "$OMP_AGENT_DIR/TITLE_SYSTEM.md"; then
+			title_backup="$OMP_AGENT_DIR/TITLE_SYSTEM.md.bak.$(date +%Y%m%d-%H%M%S)"
+			cp -p "$OMP_AGENT_DIR/TITLE_SYSTEM.md" "$title_backup"
+			echo "Backed up omp title prompt to $title_backup"
+		fi
+		cp "$OMP_TITLE" "$OMP_AGENT_DIR/TITLE_SYSTEM.md"
+		echo "Installed omp title prompt: $OMP_AGENT_DIR/TITLE_SYSTEM.md"
+	fi
+else
+	echo "warning: omp not found; skipped omp settings and TITLE_SYSTEM.md (set OMP_BIN=/path/to/omp)." >&2
+fi
 
 cat <<EOF
 
@@ -61,5 +117,5 @@ Next steps:
      environment Tern starts from, or put it in ~/.zshrc.
   3. Remote Servers: open 远程服务器 to add/import servers. The plugin seeds the
      example root@203.0.113.10 until its inventory is edited.
-  4. Run ./scripts/doctor.sh to check plugin, theme, settings and dependency state.
+  4. Run ./scripts/doctor.sh to check plugin, theme, omp settings and dependency state.
 EOF

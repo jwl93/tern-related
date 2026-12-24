@@ -46,10 +46,40 @@ else
 	warn "omp not found (needed for the AI panes in Remote Servers)"
 fi
 
-if [[ -f "$USER_HOME/.omp/agent/config.yml" ]]; then
-	ok "omp config: $USER_HOME/.omp/agent/config.yml"
+OMP_AGENT_DIR=""
+if [[ -n "$OMP_BIN" && -x "$OMP_BIN" ]]; then
+	OMP_AGENT_DIR="$("$OMP_BIN" config path 2>/dev/null | tr -d '\r\n' || true)"
+fi
+if [[ -n "$OMP_AGENT_DIR" && -f "$OMP_AGENT_DIR/config.yml" ]]; then
+	ok "omp config: $OMP_AGENT_DIR/config.yml"
 else
-	warn "omp config missing: $USER_HOME/.omp/agent/config.yml (configure omp before using AI panes)"
+	warn "omp config missing: ${OMP_AGENT_DIR:-$USER_HOME/.omp/agent}/config.yml (configure omp before using AI panes)"
+fi
+
+if [[ -n "$OMP_BIN" && -x "$OMP_BIN" && -n "$OMP_AGENT_DIR" ]]; then
+	if [[ -f "$ROOT/config/omp.patch" ]]; then
+		omp_settings_ok=1
+		while IFS='=' read -r key value || [[ -n "$key" ]]; do
+			[[ -z "$key" || "$key" == \#* ]] && continue
+			current="$("$OMP_BIN" config get "$key" 2>/dev/null | tr -d '\r\n' || true)"
+			if [[ "$current" != "$value" ]]; then
+				fail "omp setting $key is '$current' (expected '$value', run deploy.sh)"
+				omp_settings_ok=0
+			fi
+		done < "$ROOT/config/omp.patch"
+		if [[ "$omp_settings_ok" == "1" ]]; then
+			ok "omp settings: portable settings match (config/omp.patch)"
+		fi
+	fi
+	if [[ -f "$ROOT/config/TITLE_SYSTEM.md" ]]; then
+		if [[ ! -f "$OMP_AGENT_DIR/TITLE_SYSTEM.md" ]]; then
+			fail "omp title prompt missing: $OMP_AGENT_DIR/TITLE_SYSTEM.md (run deploy.sh)"
+		elif ! cmp -s "$ROOT/config/TITLE_SYSTEM.md" "$OMP_AGENT_DIR/TITLE_SYSTEM.md"; then
+			fail "omp title prompt differs: $OMP_AGENT_DIR/TITLE_SYSTEM.md (run deploy.sh)"
+		else
+			ok "omp title prompt: Chinese title rules match"
+		fi
+	fi
 fi
 
 if command -v ssh >/dev/null 2>&1; then
@@ -66,7 +96,7 @@ if [[ -n "$TERN_BIN" && -x "$TERN_BIN" ]]; then
 		for plugin_dir in "$ROOT"/plugins/*; do
 			[[ -d "$plugin_dir" ]] || continue
 			id="$(basename "$plugin_dir")"
-			expected_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$plugin_dir/plugin.toml" | head -n 1)"
+			expected_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$plugin_dir/plugin.toml" | head -n 1 | tr -d '\r')"
 			info="$(printf '%s' "$list_json" | "$PYTHON_BIN" -c '
 import json, sys
 want = sys.argv[1]
@@ -81,7 +111,7 @@ for plugin in data.get("plugins", []):
         break
 else:
     print("|")
-' "$id")"
+' "$id" | tr -d '\r')"
 			status="${info%%|*}"
 			installed_version="${info##*|}"
 			if [[ -z "$status" ]]; then

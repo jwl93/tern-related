@@ -1,0 +1,224 @@
+--!nonstrict
+-- Floating HUD with the latest commands of the focused omp session.
+-- The window half reads the focused agent's transcript through `cx.agents`
+-- and feeds a small model to the `panel` UI entry; it runs in every window.
+
+local MOUNT_ID = "hud"
+local MAX_ROWS = 5
+local POLL_MS = 500
+local TRANSCRIPT_LAST = 40
+
+local mounted = false
+local last_sig = ""
+
+local function clip(s: string, max: number): string
+	if #s <= max then
+		return s
+	end
+	local cut = max
+	-- Do not split a UTF-8 sequence.
+	while cut > 0 and (string.byte(s, cut + 1) or 0) >= 0x80 and (string.byte(s, cut + 1) or 0) < 0xC0 do
+		cut -= 1
+	end
+	return string.sub(s, 1, cut) .. "…"
+end
+
+local function one_line(s: string): string
+	local text = string.gsub(s, "[%s\r\n\t]+", " ")
+	text = string.gsub(text, "^%s+", "")
+	text = string.gsub(text, "%s+$", "")
+	return text
+end
+
+local function fmt_took(ms: any): string
+	local n = tonumber(ms)
+	if n == nil or n < 0 then
+		return ""
+	end
+	if n < 1000 then
+		return string.format("%.1fs", n / 1000)
+	end
+	local s = math.floor(n / 1000 + 0.5)
+	if s < 60 then
+		return s .. "s"
+	end
+	return string.format("%dm%02ds", s // 60, s % 60)
+end
+
+local function is_command(tool: any): boolean
+	if type(tool) ~= "table" then
+		return false
+	end
+	return tool.name == "bash" or tool.name == "eval"
+end
+
+local function describe(tool: any): string
+	if tool.name == "bash" then
+		local command = tool.command
+		if type(command) == "string" and command ~= "" then
+			return clip(one_line(command), 160)
+		end
+	end
+	for _, field in { tool.target, tool.intent, tool.title, tool.name } do
+		if type(field) == "string" and field ~= "" then
+			local prefix = if tool.name == "eval" then "eval · " else ""
+			return clip(prefix .. one_line(field), 160)
+		end
+	end
+	return "bash"
+end
+
+local function tone(status: any): string
+	if status == "running" then
+		return "run"
+	end
+	if status == "error" or status == "failed" then
+		return "err"
+	end
+	if status == "cancelled" or status == "stopped" then
+		return "dim"
+	end
+	return "ok"
+end
+
+local function empty_model()
+	return { visible = false, state = "", rows = tern.json.array({}), total = 0 }
+end
+
+local function push(model)
+	-- Build a stable signature so unchanged polls do not reach the UI.
+	local parts: { string } = {
+		if model.visible then "1" else "0",
+		tostring(model.state or ""),
+		tostring(model.total or 0),
+	}
+	for _, row in ipairs(model.rows or {}) do
+		parts[#parts + 1] = (row.tone or "") .. "\t" .. (row.text or "") .. "\t" .. (row.took or "")
+	end
+	local sig = table.concat(parts, "\n")
+	if sig == last_sig then
+		return
+	end
+	last_sig = sig
+	if not mounted then
+		local ok = pcall(tern.ui.mount, MOUNT_ID, {
+			ui = "panel",
+			slot = "overlay.panel",
+			model = model,
+		})
+		mounted = ok
+		return
+	end
+	local ok = pcall(tern.ui.update, MOUNT_ID, model)
+	if not ok then
+		mounted = pcall(tern.ui.mount, MOUNT_ID, {
+			ui = "panel",
+			slot = "overlay.panel",
+			model = model,
+		})
+	end
+end
+
+local function focused_omp(cx): any
+	local pane = cx.session:focused()
+	if pane == nil then
+		return nil
+	end
+	local ok, agents = pcall(function()
+		return cx.agents:list()
+	end)
+	if not ok or type(agents) ~= "table" then
+		return nil
+	end
+	for _, agent in ipairs(agents) do
+		if type(agent) == "table" and agent.pane == pane and type(agent.omp_session_file) == "string" then
+			return agent
+		end
+	end
+	return nil
+end
+
+local function build(agent, cx)
+	local ok, messages = pcall(function()
+		return cx.agents:transcript(agent.pane, { last = TRANSCRIPT_LAST })
+	end)
+	local commands: { any } = {}
+	if ok and type(messages) == "table" then
+		for _, message in ipairs(messages) do
+			local tools = message.tools
+			if type(tools) == "table" then
+				for _, tool in ipairs(tools) do
+					if is_command(tool) then
+						commands[#commands + 1] = tool
+					end
+				end
+			end
+		end
+	end
+	local rows = {}
+	local first = math.max(1, #commands - MAX_ROWS + 1)
+	for i = first, #commands do
+		local tool = commands[i]
+		rows[#rows + 1] = {
+			text = describe(tool),
+			tone = tone(tool.status),
+			took = fmt_took(if tool.took ~= nil then tool.took else tool.age),
+		}
+	end
+	return {
+		visible = true,
+		state = tostring(agent.state or ""),
+		rows = tern.json.array(rows),
+		total = #commands,
+	}
+end
+
+local function update(cx)
+	local agent = focused_omp(cx)
+	if agent == nil then
+		push(empty_model())
+		return
+	end
+	push(build(agent, cx))
+end
+
+local function guarded_update(cx)
+	if cx == nil then
+		return
+	end
+	local ok, err = pcall(update, cx)
+	if not ok then
+		tern.log.warn("omp-commands: " .. tostring(err))
+	end
+end
+
+local function tick(cx)
+	guarded_update(cx)
+	tern.timer(POLL_MS, tick)
+end
+
+push(empty_model())
+
+tern.on("window_start", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("focus", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("agent_state", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("agent_finished", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("title", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("pane_created", function(_ev, cx)
+	guarded_update(cx)
+end)
+tern.on("pane_closed", function(_ev, cx)
+	guarded_update(cx)
+end)
+
+tern.timer(0, tick)
