@@ -1,7 +1,7 @@
 schema = 1
 id = "omp-commands"
 name = "OMP Commands"
-version = "0.1.11"
+version = "0.1.12"
 description = "Collapsible left-docked panel with the ten latest executed commands of the focused omp session, newest first with start times."
 icon = "terminal"
 window = "window.luau"

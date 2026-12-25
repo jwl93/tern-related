@@ -87,7 +87,7 @@
 .hud-rows {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 8px;
 	flex: 1 1 auto;
 	min-width: 0;
 	min-height: 0;
@@ -225,8 +225,7 @@
 
 .hud-task {
 	flex: none;
-	max-width: 110px;
-	margin-top: 1px;
+	max-width: 150px;
 	padding: 1px 5px;
 	border-radius: 4px;
 	background: var(--fill-2, rgba(255, 255, 255, 0.06));
@@ -244,8 +243,9 @@
 
 .hud-row {
 	display: flex;
-	align-items: flex-start;
-	gap: 6px;
+	flex-direction: column;
+	gap: 2px;
+	flex: none;
 	min-width: 0;
 }
 
@@ -253,25 +253,37 @@
 	display: none;
 }
 
+.hud-row-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font-size: 10.5px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+}
+
 .hud-st {
 	flex: none;
-	width: 12px;
+	width: 10px;
 	text-align: center;
-	font-size: 11px;
+	font-size: 10px;
+	line-height: 1.4;
 }
 
 .hud-at {
 	flex: none;
 	font-size: 10px;
-	line-height: 1.7;
 	color: var(--t4, #7a808a);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 
 .hud-cmd {
-	flex: 1;
+	flex: none;
 	min-width: 0;
+	font-size: 11.5px;
+	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	word-break: break-word;
@@ -281,9 +293,11 @@
 
 .hud-took {
 	flex: none;
-	font-size: 11px;
+	margin-left: auto;
+	font-size: 10px;
 	color: var(--t4, #7a808a);
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 
 .hud-row.tone-run .hud-st {
@@ -305,4 +319,8 @@
 .hud-row.tone-run .hud-cmd {
 	color: var(--t1, #e7e9ec);
 	font-weight: 500;
+}
+
+.hud-row.tone-run .hud-st {
+	color: var(--accent, #6ea8fe);
 }
