@@ -16,11 +16,27 @@ local on_event: any
 -- Share the left dock column with the multi-agent panel: the main border
 -- shifts the stage (Files pane included) right so the dock never covers it.
 pcall(tern.css, "dock", [[
-:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; }
+:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; --tern-files-w: 240px; }
 @media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
 main#panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
 	box-sizing: border-box !important;
+}
+html:has(nav.ft.on) main#panel > .tn-stage {
+	margin-left: 0 !important;
+	right: var(--tern-files-w, 240px) !important;
+}
+html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on {
+	left: 100% !important;
+	right: auto !important;
+	width: var(--tern-files-w, 240px) !important;
+}
+html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on > .ft-grip {
+	display: none !important;
+}
+html:has(nav.ft.on) footer#widgetbar {
+	margin-left: 0 !important;
+	margin-right: var(--tern-files-w, 240px) !important;
 }
 html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
 	top: calc(var(--tn-bar, 38px) + 48px) !important;

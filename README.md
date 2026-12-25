@@ -31,7 +31,7 @@ cd ~/code/tern-related
 | `plugins/omp-commands/` | 左侧停靠栏面板（可点击标题栏收起）：位于多智能体面板正下方，显示当前 omp 会话最近 10 条执行命令（最新的在最上面）、开始时间与耗时，命令可换行显示完整；停靠栏占独立列，不遮挡分屏内容 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
-| `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭；停靠栏压缩会话区分屏宽度，不遮挡内容 |
+| `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭；Files 文件窗格移到窗口最右侧（240px），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
