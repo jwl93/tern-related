@@ -9,7 +9,11 @@ local POLL_MS = 1000
 local KV_COLLAPSED = "collapsed"
 local KV_HEIGHT = "height"
 local KV_WIDTH = "width"
+local KV_FILES = "files_width"
 local KV_TITLES = "titles"
+local FILES_DEFAULT = 240
+local FILES_MIN = 160
+local FILES_MAX = 640
 
 local mounted = false
 local last_sig = ""
@@ -39,6 +43,25 @@ html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on {
 }
 html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on > .ft-grip {
 	display: none !important;
+}
+.plugin-mount[data-plugin="agent-panel"] .ap-fgrip {
+	display: none;
+	position: fixed;
+	top: calc(var(--tn-bar, 38px) + 4px);
+	bottom: 40px;
+	right: calc(var(--tern-files-w, 240px) - 5px);
+	width: 10px;
+	z-index: 60;
+	cursor: ew-resize;
+	pointer-events: auto;
+	border-radius: 5px;
+	background: linear-gradient(to right, transparent 4px, var(--l2, rgba(255, 255, 255, 0.16)) 4px 6px, transparent 6px) no-repeat;
+}
+html:has(nav.ft.on) .plugin-mount[data-plugin="agent-panel"] .ap-fgrip {
+	display: block;
+}
+.plugin-mount[data-plugin="agent-panel"] .ap-fgrip:hover {
+	background: color-mix(in srgb, var(--accent, #6ea8fe) 45%, transparent);
 }
 html:has(nav.ft.on) footer#widgetbar {
 	margin-left: 0 !important;
@@ -96,6 +119,7 @@ end
 
 local height_delta = clamp_int(tern.kv.get(KV_HEIGHT), -900, 1200)
 local width_delta = clamp_int(tern.kv.get(KV_WIDTH), -120, 320)
+local files_delta = clamp_int(tern.kv.get(KV_FILES), FILES_MIN - FILES_DEFAULT, FILES_MAX - FILES_DEFAULT)
 local custom_titles: { [string]: string } = {}
 do
 	local raw = tern.kv.get(KV_TITLES)
@@ -129,6 +153,12 @@ local function size_css(): string
 			then string.format("calc(420px + %dpx)", width_delta)
 			else string.format("calc(420px - %dpx)", -width_delta)
 		rules[#rules + 1] = ":root { --tern-dock-panel: " .. panel .. "; --tern-dock-w: " .. dock .. "; }"
+	end
+	if files_delta ~= 0 then
+		local files = if files_delta > 0
+			then string.format("calc(240px + %dpx)", files_delta)
+			else string.format("calc(240px - %dpx)", -files_delta)
+		rules[#rules + 1] = ":root { --tern-files-w: " .. files .. "; }"
 	end
 	return table.concat(rules, "\n")
 end
@@ -554,6 +584,8 @@ end
 local function begin_drag(kind: string, x: any, y: any, pointer: string)
 	if kind == "height" then
 		drag = { kind = "height", start_y = tonumber(y) or 0, base = height_delta, pointer = pointer }
+	elseif kind == "files" then
+		drag = { kind = "files", start_x = tonumber(x) or 0, base = files_delta, pointer = pointer }
 	else
 		drag = { kind = "width", start_x = tonumber(x) or 0, base = width_delta, pointer = pointer }
 	end
@@ -579,6 +611,15 @@ local function move_drag(x: number?, y: number?)
 		local next_delta = clamp_int(drag.base + (x - drag.start_x), -120, 320)
 		if next_delta ~= width_delta then
 			width_delta = next_delta
+			apply_size_css()
+		end
+	elseif drag.kind == "files" then
+		if x == nil then
+			return
+		end
+		local next_delta = clamp_int(drag.base + (drag.start_x - x), FILES_MIN - FILES_DEFAULT, FILES_MAX - FILES_DEFAULT)
+		if next_delta ~= files_delta then
+			files_delta = next_delta
 			apply_size_css()
 		end
 	end
@@ -629,6 +670,8 @@ on_event = function(ev: any, cx: any)
 			begin_drag("height", x, y, pid)
 		elseif key == "wgrip" then
 			begin_drag("width", x, y, pid)
+		elseif key == "fgrip" then
+			begin_drag("files", x, y, pid)
 		end
 		return
 	end
@@ -642,6 +685,8 @@ on_event = function(ev: any, cx: any)
 				if kind == "pointerup" or kind == "pointercancel" then
 					if drag.kind == "height" then
 						tern.kv.set(KV_HEIGHT, height_delta)
+					elseif drag.kind == "files" then
+						tern.kv.set(KV_FILES, files_delta)
 					else
 						tern.kv.set(KV_WIDTH, width_delta)
 					end
@@ -660,6 +705,11 @@ on_event = function(ev: any, cx: any)
 		elseif key == "wgrip" then
 			width_delta = 0
 			tern.kv.set(KV_WIDTH, 0)
+			apply_size_css()
+			return
+		elseif key == "fgrip" then
+			files_delta = 0
+			tern.kv.set(KV_FILES, 0)
 			apply_size_css()
 			return
 		end

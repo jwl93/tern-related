@@ -66,6 +66,13 @@ local function build(ui)
 	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
 		ui.bind("wgrip", name)
 	end
+
+	ui.el("fgrip", "", "div")
+	ui.classes("fgrip", "ap-fgrip")
+	ui.attr("fgrip", "title", "左右拖动调整文件列表宽度，双击恢复默认")
+	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
+		ui.bind("fgrip", name)
+	end
 end
 
 local function create_row(ui, pane)
