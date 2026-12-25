@@ -1,0 +1,344 @@
+/* Left-side multi-agent panel, mounted over the stage. Tern scopes entry
+   styles to .plugin-mount[data-plugin="agent-panel"][data-ui="panel"]. */
+:scope {
+	position: fixed;
+	top: calc(var(--tn-bar, 38px) + 10px);
+	left: 12px;
+	right: auto;
+	width: 288px;
+	max-width: calc(100vw - 24px);
+	zoom: var(--tn-zoom, 1);
+}
+
+.ap-panel {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-height: calc(100vh - var(--tn-bar, 38px) - 76px);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--bg-4, #17171a) 90%, transparent);
+	box-shadow:
+		0 0 0 1px var(--l2, rgba(255, 255, 255, 0.1)),
+		0 10px 30px -12px var(--shade, rgba(0, 0, 0, 0.6));
+	backdrop-filter: blur(12px);
+	color: var(--t2, #b8bcc4);
+	font-size: 12px;
+	line-height: 1.45;
+	overflow: hidden;
+	user-select: none;
+}
+
+.ap-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	min-width: 0;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--l1, rgba(255, 255, 255, 0.06));
+	cursor: pointer;
+}
+
+.ap-head:hover {
+	background: color-mix(in srgb, var(--fill-2, rgba(255, 255, 255, 0.05)) 70%, transparent);
+}
+
+.ap-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--t4, #7a808a);
+}
+
+.ap-dot.tone-run {
+	background: var(--accent, #6ea8fe);
+	box-shadow: 0 0 6px var(--accent, #6ea8fe);
+}
+
+.ap-dot.tone-warn {
+	background: var(--warn, #f5c26b);
+}
+
+.ap-dot.tone-ok {
+	background: var(--ok, #5ccf8a);
+}
+
+.ap-dot.tone-err {
+	background: var(--bad, #f07178);
+}
+
+.ap-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+	color: var(--t1, #e7e9ec);
+	letter-spacing: 0.01em;
+}
+
+.ap-count {
+	flex: none;
+	font-size: 11px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+}
+
+.ap-toggle {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 5px;
+	color: var(--t3, #9aa0a8);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.ap-toggle:hover {
+	background: var(--fill-2, rgba(255, 255, 255, 0.06));
+	color: var(--t1, #e7e9ec);
+}
+
+.ap-panel.collapsed .ap-body {
+	display: none;
+}
+
+.ap-body {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.ap-path {
+	flex: none;
+	padding: 6px 10px 0;
+	font-size: 10.5px;
+	color: var(--t4, #7a808a);
+	font-family: var(--mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ap-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-height: 0;
+	padding: 6px 8px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.ap-empty {
+	padding: 14px 10px;
+	font-size: 12px;
+	color: var(--t4, #7a808a);
+	text-align: center;
+}
+
+.ap-agent {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	padding: 7px 8px;
+	border-radius: 8px;
+	background: color-mix(in srgb, var(--bg-5, #1d1d20) 72%, transparent);
+	box-shadow: 0 0 0 1px var(--l1, rgba(255, 255, 255, 0.06));
+}
+
+.ap-agent:hover {
+	background: var(--bg-5, #1d1d20);
+}
+
+.ap-agent.active {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #6ea8fe) 55%, transparent);
+}
+
+.ap-agent.unread {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok, #5ccf8a) 55%, transparent);
+}
+
+.ap-agent.tone-err {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad, #f07178) 55%, transparent);
+}
+
+.ap-a-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.ap-a-main {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	cursor: pointer;
+}
+
+.ap-a-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--t1, #e7e9ec);
+}
+
+.ap-a-state {
+	flex: none;
+	font-size: 10.5px;
+	color: var(--t3, #9aa0a8);
+}
+
+.ap-agent.tone-run .ap-a-state {
+	color: var(--accent, #6ea8fe);
+}
+
+.ap-agent.tone-warn .ap-a-state {
+	color: var(--warn, #f5c26b);
+}
+
+.ap-agent.tone-ok .ap-a-state {
+	color: var(--ok, #5ccf8a);
+}
+
+.ap-agent.tone-err .ap-a-state {
+	color: var(--bad, #f07178);
+}
+
+.ap-mini {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 5px;
+	font-size: 10.5px;
+	color: var(--t3, #9aa0a8);
+	cursor: pointer;
+}
+
+.ap-mini:hover {
+	background: var(--fill-2, rgba(255, 255, 255, 0.07));
+	color: var(--t1, #e7e9ec);
+}
+
+.ap-interrupt:hover {
+	color: var(--warn, #f5c26b);
+}
+
+.ap-close {
+	padding: 0 4px;
+	font-size: 13px;
+	line-height: 1;
+}
+
+.ap-close:hover {
+	color: var(--bad, #f07178);
+}
+
+.ap-a-preview {
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--t3, #9aa0a8);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	display: block;
+	line-clamp: 2;
+	overflow: hidden;
+	cursor: pointer;
+}
+
+.ap-agent.tone-run .ap-a-preview {
+	color: var(--t2, #b8bcc4);
+}
+
+.ap-a-reply {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	margin-top: 1px;
+}
+
+.ap-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 24px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--bg-1, #070709);
+	color: var(--t1, #e7e9ec);
+	font-size: 11.5px;
+	font-family: inherit;
+	outline: none;
+	box-sizing: border-box;
+	user-select: text;
+	cursor: text;
+}
+
+.ap-input::placeholder {
+	color: var(--t4, #7a808a);
+}
+
+.ap-input:focus {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #6ea8fe) 55%, transparent);
+}
+
+.ap-btn {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 24px;
+	padding: 0 9px;
+	border-radius: 6px;
+	font-size: 11.5px;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	color: var(--accent, #6ea8fe);
+	background: color-mix(in srgb, var(--accent, #6ea8fe) 15%, transparent);
+}
+
+.ap-btn:hover {
+	background: color-mix(in srgb, var(--accent, #6ea8fe) 25%, transparent);
+}
+
+.ap-btn.disabled {
+	opacity: 0.4;
+}
+
+.ap-new {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	padding: 8px;
+	border-top: 1px solid var(--l1, rgba(255, 255, 255, 0.06));
+}
+
+.ap-new .ap-input {
+	height: 28px;
+}
+
+.ap-new .ap-btn {
+	height: 28px;
+}
+
+.hidden {
+	display: none !important;
+}
