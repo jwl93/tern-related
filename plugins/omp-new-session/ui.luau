@@ -16,7 +16,7 @@ local function apply(ui, model)
 		classes = classes .. " hidden"
 	end
 	ui.classes("btn", classes)
-	ui.attr("btn", "title", if enabled then "在新会话发送当前输入（不影响当前会话）" else "没有可发送的内容")
+	ui.attr("btn", "title", if enabled then "在新会话发送当前输入（继承当前会话上下文，不影响当前会话）" else "没有可发送的内容")
 	ui.attr("btn", "aria-label", "在新会话发送当前输入")
 end
 

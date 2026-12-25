@@ -1,7 +1,8 @@
 --!nonstrict
 -- Window half: adds a "New session" button beside the focused omp chat's send
--- button. Reads the composer draft from the omp surface, starts a fresh omp
--- session in a new tab with that draft, and clears the original draft so the
+-- button. Reads the composer draft from the omp surface, forks the current
+-- omp session into a new tab with that draft (so the new chat keeps the
+-- original conversation's context), and clears the original draft so the
 -- current conversation is left untouched.
 
 local MOUNT_ID = "button"
@@ -53,6 +54,30 @@ local function one_line(s: any): string
 	end
 	local text = string.gsub(s, "[%s\r\n\t]+", " ")
 	return trim(text)
+end
+
+local function shell_quote(path: string): string
+	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
+	if os_name == "windows" then
+		return '"' .. path .. '"'
+	end
+	return "'" .. string.gsub(path, "'", "'\\''") .. "'"
+end
+
+-- The omp command that forks the current chat into a new session, or nil when
+-- the chat has no saved session file to fork.
+local function fork_command(agent: any): string?
+	if type(agent) ~= "table" or type(agent.omp_session_file) ~= "string" or agent.omp_session_file == "" then
+		return nil
+	end
+	local exists = false
+	pcall(function()
+		exists = tern.fs.exists(agent.omp_session_file) == true
+	end)
+	if not exists then
+		return nil
+	end
+	return "omp --fork " .. shell_quote(agent.omp_session_file)
 end
 
 local function toast(cx, level: string, text: string, sub: string?)
@@ -185,11 +210,23 @@ local function parse_send_rect(stdout: string): (number?, number?)
 	if not ok or type(data) ~= "table" or type(data.elements) ~= "table" then
 		return nil, nil
 	end
+	local vw, vh = nil, nil
+	if type(data.header) == "table" and type(data.header.viewport) == "table" then
+		vw = tonumber(data.header.viewport.width)
+		vh = tonumber(data.header.viewport.height)
+	end
 	for _, el in ipairs(data.elements) do
 		if type(el) == "table" and el.visible == true and type(el.rect) == "table" then
 			local rect = el.rect
 			local x, y, w, h = tonumber(rect[1]), tonumber(rect[2]), tonumber(rect[3]), tonumber(rect[4])
-			if x ~= nil and y ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0 then
+			-- Other tabs' panes stay in the DOM, slid off-screen beside the
+			-- active one and still marked visible and `.on`; only take a rect
+			-- that lies inside the viewport.
+			local onscreen = x ~= nil and y ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0
+			if onscreen and vw ~= nil and vh ~= nil then
+				onscreen = x >= 0 and y >= 0 and x + w <= vw and y + h <= vh
+			end
+			if onscreen then
 				return x + w + GAP, y + (h - BUTTON_H) / 2
 			end
 		end
@@ -331,8 +368,13 @@ local function send_in_new_session(cx: any)
 		return
 	end
 	sending = true
+	local command = fork_command(state.agent)
 	local ok, new_pane = pcall(function()
-		return cx.agents:start({ prompt = prompt, cwd = cwd, how = "tab" })
+		local opts: any = { prompt = prompt, cwd = cwd, how = "tab" }
+		if command ~= nil then
+			opts.command = command
+		end
+		return cx.agents:start(opts)
 	end)
 	if not ok then
 		sending = false
@@ -359,7 +401,7 @@ end
 tern.command({
 	id = "send_new_session",
 	title = "在新会话发送当前输入",
-	description = "把当前 omp 输入框的草稿发送到一个新的 omp 会话标签页，不发送到当前会话",
+	description = "把当前 omp 输入框的草稿发送到一个新的 omp 会话标签页（fork 当前会话以保留上下文），不发送到当前会话",
 	group = "OMP New Session",
 	icon = "sparkle",
 	run = function(cx)
