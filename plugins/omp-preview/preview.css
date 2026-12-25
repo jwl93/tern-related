@@ -1,0 +1,34 @@
+/*
+ * Left-align omp chat content instead of centering the Reader / Spine measure
+ * in the pane. Plugin block screens live under .tv-cover and are left alone.
+ */
+
+/* Reader: transcript */
+.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) {
+	align-items: flex-start !important;
+}
+
+.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) > *,
+.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) .sf-work-shots,
+.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) .sf-work-head,
+.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) .sf-work-more {
+	align-self: flex-start !important;
+	margin-left: 0 !important;
+	margin-right: auto !important;
+}
+
+/* Reader: dock (composer, dialog and status rows) */
+.sf-region.sf-chat-reader.sf-dock:not(.tv-cover *) > .sf-col:not([data-role]) > :not([data-role^='omp.editor']),
+.sf-region.sf-chat-reader.sf-dock:not(.tv-cover *) > .sf-col:not([data-role]) > .sf-col[data-role='omp.dock.dialog'],
+.sf-region.sf-chat-reader.sf-dock:not(.tv-cover *) > .sf-col[data-role='omp.hud.status'],
+.sf-region.sf-chat-reader.sf-dock:not(.tv-cover *) .sf-col[data-role^='omp.editor'] {
+	align-self: flex-start !important;
+	margin-left: 16px !important;
+	margin-right: 0 !important;
+}
+
+/* Spine: transcript column */
+.sf-region.sf-chat-spine.sf-main:not(.tv-cover *) {
+	margin-left: 0 !important;
+	margin-right: auto !important;
+}
