@@ -1,7 +1,19 @@
 # Plugin Marketplace for Tern
 
-A single Tern plugin that turns the [Awesome Tern](https://github.com/theblazehen/awesome-tern)
-community catalog into an in-Tern marketplace:
+Browses the [Awesome Tern](https://github.com/theblazehen/awesome-tern) catalog
+inside Tern with search and filters, and installs, updates or removes plugins
+through the `tern plugin` CLI.
+
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/marketplace
+```
+
+## Features
+
+A single Tern plugin that turns the Awesome Tern community catalog into an
+in-Tern marketplace:
 
 - fetches and caches `list.yml` from Awesome Tern (raw GitHub, 6 h TTL)
 - searches names, descriptions, categories, and kinds
@@ -35,6 +47,6 @@ and the new VM finishes the operation through the host `process_exit` event.
 ## Install during development
 
 ```sh
-tern plugin link ~/code/tern-marketplace
+tern plugin link ~/code/tern-related/plugins/marketplace
 tern plugin reload marketplace
 ```

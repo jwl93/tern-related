@@ -1,5 +1,17 @@
 # Agent Panel
 
+Docked left sidebar panel that lists the coding agents of the current tab with
+their live state and latest reply, and starts, switches, interrupts or closes
+them; it hides itself on file-only tabs.
+
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/agent-panel
+```
+
+## Features
+
 当前标签页的多智能体维护面板。一个标签对应一个项目；项目里可以同时开 1–3 个（或更多）智能体，各自工作，面板负责汇总、启动、跟进和收尾。
 
 ## 显示什么

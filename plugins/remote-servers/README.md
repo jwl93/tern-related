@@ -3,6 +3,12 @@
 A Tern plugin for managing SSH servers and getting to a shell or a health
 check fast.
 
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/remote-servers
+```
+
 ## Features
 
 - Server inventory stored in Tern plugin KV, seeded with `root@203.0.113.10`.
@@ -91,17 +97,13 @@ Go straight to the omp pane below the terminal to ask questions.
   that opens SSH tabs/splits and launches AI sessions via `cx.agents:start`.
 - `remote-servers.css` — legacy styling for old AI bar panes.
 
-## Install
-
-```sh
-tern plugin install github.com/OWNER/tern-remote-servers
-```
+## Development
 
 During development, link the folder so Tern reloads on save:
 
 ```sh
 tern plugin unlink remote-servers
-tern plugin link ~/code/tern-remote-servers
+tern plugin link ~/code/tern-related/plugins/remote-servers
 ```
 
 The example server uses the existing key / ssh-agent. For a server that needs

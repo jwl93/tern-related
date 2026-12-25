@@ -1,5 +1,16 @@
 # File Open
 
+Opens files in a new tab by default instead of replacing the current tab or
+opening a split or hover preview, while leaving explicit placements untouched.
+
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/file-open
+```
+
+## Features
+
 让 Tern 打开文件时默认在新标签页打开，不再覆盖当前标签页，也不再在旁边分出一个小窗格。
 
 ## 行为

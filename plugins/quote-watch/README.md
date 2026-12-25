@@ -1,5 +1,16 @@
 # 自选行情（Tern 小组件）
 
+Stock watchlist widget for A-share, Hong Kong and US markets, showing prices,
+percentage moves and intraday charts in the Tern widget bar.
+
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/quote-watch
+```
+
+## Features
+
 Tern 插件 `quote-watch`：在 Tern 底部的小组件栏里一眼看自选股的价格、涨跌幅和分时走势，替代米多行情这类外部盯盘工具。默认跟踪**智谱（02513.HK）**。
 
 ## 小组件栏显示

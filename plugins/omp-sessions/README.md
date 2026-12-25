@@ -1,5 +1,17 @@
 # OMP Sessions
 
+Adds a history entry beside the tab bar that lists recent omp sessions with
+project and time, resumes closed ones in a new tab and focuses sessions already
+open.
+
+## Install
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/omp-sessions
+```
+
+## Features
+
 在标签栏左侧（红框位置，头像和第一个标签页之间）添加一个「↺ 历史」入口，列出最近的 omp 会话。
 
 - 点击入口弹出最近会话列表（按最近活动时间倒序）：标题、项目目录、时间；已打开的标「已打开」。
@@ -11,3 +23,9 @@
 - 仅在横向顶部标签栏时显示入口；侧边/竖向标签栏或窗口过窄时自动隐藏。
 
 按钮位置通过 `tern ctl dump 'nav#tabbar > div.tb-in > div.tb-tabs'` 实时测量，跟随窗口缩放、分屏和左侧栏变化。
+
+## Requirements
+
+- omp sessions saved under `~/.omp/agent/sessions/` (or `OMP_SESSIONS_DIR`).
+- Python 3 on `PATH` for `sessions.py` (`/usr/bin/python3` on macOS, `python` on Windows; override with `PYTHON_BIN`).
+- The horizontal top tab bar layout; the entry hides itself on vertical or side tab bars.

@@ -16,10 +16,33 @@ cd ~/code/tern-related
 1. 通过 `tern plugin install <dir> --force` 安装或更新 `plugins/` 下的全部插件。
 2. 复制 `themes/*.css` 到 Tern 配置目录的 `themes/`。
 3. 把 `config/settings.patch.json` 合并进 `settings.json`，只覆盖 patch 中的键；修改前备份为 `settings.json.bak.<时间>`。
-4. 若找到 omp（`PATH`、Tern 自带目录或 `OMP_BIN`），按 `config/omp.patch` 逐项执行 `omp config set`，并复制 `config/TITLE_SYSTEM.md` 到 omp 配置目录；有变化时备份为 `config.yml.bak.<时间>` / `TITLE_SYSTEM.md.bak.<时间>`。
+4. 若找到 omp（`PATH`、Tern 自带目录或 `OMP_BIN`），按 `config/omp.patch` 逐项执行 `omp config set`，并复制 `config/TITLE_SYSTEM.md`、`config/AGENTS.md` 到 omp 配置目录；有变化时备份为 `config.yml.bak.<时间>` / `TITLE_SYSTEM.md.bak.<时间>` / `AGENTS.md.bak.<时间>`。
 5. 保留机器相关设置（如 Tern 的 `start_folder`、`carly`、`plugins_disabled`，omp 的 `shellPath`、`modelRoles`、`setupVersion`）。
 
 部署后重启 Tern，或在命令面板执行 **Reload settings**、**Reload plugins** 让设置生效。
+
+## 单独安装某个插件
+
+本仓库的每个插件都可以独立安装（`plugins/<id>/plugin.toml`）：
+
+```sh
+tern plugin install github.com/jwl93/tern-related/plugins/<id>
+```
+
+| 插件 id | 说明 |
+| --- | --- |
+| `agent-panel` | 左侧停靠栏多智能体面板 |
+| `deepseek-usage` | DeepSeek 余额与今日用量小组件 |
+| `file-open` | 默认在新标签页打开文件 |
+| `marketplace` | Awesome Tern 插件市场 |
+| `omp-commands` | 左侧「执行命令」面板（含任务清单与任务标签） |
+| `omp-new-session` | 在发送按钮旁「新会话」按钮，fork 当前会话 |
+| `omp-sessions` | 标签栏「历史」入口，恢复最近 omp 会话 |
+| `omp-thinking` | 左侧「思考」面板，流式展示思考过程 |
+| `quote-watch` | A股 / 港股 / 美股自选行情小组件 |
+| `remote-servers` | SSH 远端服务器管理与绑定 omp 面板 |
+
+安装后在 Tern 的命令面板执行 **Reload plugins**（或重启 Tern）生效；需要 Python 3 的插件见各自 README 的 Requirements。
 
 ## 包含内容
 
@@ -126,4 +149,8 @@ Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件
 2. 运行 `./scripts/deploy.sh` 覆盖安装副本。
 3. 运行 `./scripts/doctor.sh` 确认状态为 `ready` 且版本与仓库一致。
 
-插件行为与快捷键细节见各插件的 `README.md`（`plugins/remote-servers/README.md`、`plugins/marketplace/README.md`、`plugins/quote-watch/README.md`）。
+插件行为与快捷键细节见各插件的 `README.md`。
+
+## License
+
+MIT，见 [`LICENSE`](LICENSE)。
