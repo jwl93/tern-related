@@ -1,8 +1,8 @@
 schema = 1
 id = "agent-panel"
 name = "Agent Panel"
-version = "0.1.4"
-description = "左侧停靠栏的多智能体维护面板：查看、启动、切换与中断每个项目的多个 agent，不遮挡会话内容；Files 文件窗格停靠到最右侧。"
+version = "0.1.5"
+description = "左侧停靠栏的多智能体维护面板：查看、启动、切换与中断每个项目的多个 agent；文件标签页自动隐藏面板与左侧停靠列，Files 窗格停靠到最右侧。"
 icon = "sparkle"
 window = "window.luau"
 

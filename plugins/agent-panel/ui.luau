@@ -105,7 +105,14 @@ end
 local function apply(ui, model)
 	model = if type(model) == "table" then model else {}
 	local collapsed = model.collapsed == true
-	ui.classes("root", if collapsed then "ap-panel collapsed" else "ap-panel")
+	local classes = "ap-panel"
+	if collapsed then
+		classes = classes .. " collapsed"
+	end
+	if model.hidden == true then
+		classes = classes .. " hidden"
+	end
+	ui.classes("root", classes)
 
 	local project = tostring(model.project or "智能体")
 	ui.text("head-title", project)

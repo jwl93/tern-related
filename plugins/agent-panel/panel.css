@@ -105,6 +105,10 @@
 	color: var(--t1, #e7e9ec);
 }
 
+.ap-panel.hidden {
+	display: none !important;
+}
+
 .ap-panel.collapsed {
 	height: auto;
 }

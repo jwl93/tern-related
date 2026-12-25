@@ -18,7 +18,8 @@ local on_event: any
 pcall(tern.css, "dock", [[
 :root { --tern-dock-w: 420px; --tern-dock-panel: 400px; --tern-files-w: 240px; }
 @media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
-main#panel {
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
+html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
 	box-sizing: border-box !important;
 }
@@ -43,6 +44,12 @@ html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-m
 }
 html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
 	max-height: calc(100vh - var(--tn-bar, 38px) - 124px) !important;
+}
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px) !important;
+}
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	max-height: calc(100vh - var(--tn-bar, 38px) - 76px) !important;
 }
 ]])
 

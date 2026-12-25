@@ -22,7 +22,8 @@ local field_epoch = 0
 pcall(tern.css, "dock", [[
 :root { --tern-dock-w: 420px; --tern-dock-panel: 400px; --tern-files-w: 240px; }
 @media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
-main#panel {
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
+html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
 	box-sizing: border-box !important;
 }
@@ -150,6 +151,15 @@ local function build_model(cx): any
 	local tab_id, info, focused_pane = current_context(cx)
 	local cwd = if info and type(info.cwd) == "string" then info.cwd else ""
 	local tab_title = if info then (info.name or info.title or "") else ""
+	local focused_kind = ""
+	if focused_pane ~= nil then
+		pcall(function()
+			local p = cx.session:pane(focused_pane)
+			if type(p) == "table" and type(p.kind) == "string" then
+				focused_kind = p.kind
+			end
+		end)
+	end
 	local agents: { any } = {}
 	local seen: { [number]: boolean } = {}
 	local active_count = 0
@@ -248,7 +258,11 @@ local function build_model(cx): any
 		project = if tab_title ~= "" then tab_title else "智能体"
 	end
 	local path_line = if cwd ~= "" then cwd elseif tab_title ~= "" then tab_title else ""
+	-- A tab showing a file (no agent panes) has nothing to manage: hide the
+	-- panel so the editor gets the whole width back.
+	local hidden = #agents == 0 and focused_kind == "file"
 	return {
+		hidden = hidden,
 		collapsed = collapsed,
 		project = project,
 		tab_title = tab_title,
@@ -265,6 +279,7 @@ end
 
 local function signature(model: any): string
 	local parts: { string } = {
+		if model.hidden then "H" else "V",
 		if model.collapsed then "1" else "0",
 		tostring(model.project or ""),
 		tostring(model.path or ""),
@@ -549,6 +564,7 @@ tern.on("tab_closed", function(_ev, cx)
 end)
 
 mount_now({
+	hidden = false,
 	collapsed = collapsed,
 	project = "智能体",
 	tab_title = "",
