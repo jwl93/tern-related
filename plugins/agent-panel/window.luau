@@ -94,8 +94,8 @@ local function basename(path: any): string
 	if type(path) ~= "string" or path == "" then
 		return ""
 	end
-	local p = string.gsub(path, "/+$", "")
-	local name = string.match(p, "([^/]+)$")
+	local p = string.gsub(path, "[/\\]+$", "")
+	local name = string.match(p, "([^/\\]+)$")
 	if name == nil or name == "" then
 		return p
 	end

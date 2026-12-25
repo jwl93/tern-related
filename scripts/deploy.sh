@@ -35,12 +35,40 @@ if [[ -f "$SETTINGS" ]] && ! "$PYTHON_BIN" "$ROOT/scripts/merge_settings.py" "$P
 	echo "Backed up settings to $backup"
 fi
 
+case "$(uname -s)" in
+	Windows_NT | MINGW* | MSYS* | CYGWIN*) is_windows=1 ;;
+	*) is_windows=0 ;;
+esac
+
 for plugin_dir in "$ROOT"/plugins/*; do
 	[[ -d "$plugin_dir" ]] || continue
 	id="$(basename "$plugin_dir")"
+	installed_dir="$PLUGIN_DIR/$id"
+	was_linked=0
 	if [[ -f "$PLUGIN_DIR/$id.path" ]]; then
 		echo "Unlinking dev-linked plugin $id"
 		"$TERN_BIN" plugin unlink "$id"
+		was_linked=1
+	fi
+	if [[ "$was_linked" == "0" && -d "$installed_dir" ]] && diff -qr "$plugin_dir" "$installed_dir" >/dev/null 2>&1; then
+		echo "Plugin $id is up to date"
+		continue
+	fi
+	if [[ "$is_windows" == "1" && -d "$installed_dir" ]]; then
+		# A running Tern keeps loaded plugin files open on Windows, so
+		# install --force cannot replace them. Unload and remove first.
+		removed=0
+		for attempt in 1 2 3 4 5; do
+			if "$TERN_BIN" plugin remove "$id" >/dev/null 2>&1; then
+				removed=1
+				break
+			fi
+			sleep 1
+		done
+		if [[ "$removed" != "1" ]]; then
+			echo "error: failed to unload existing plugin $id" >&2
+			exit 1
+		fi
 	fi
 	# Each install reloads the daemon; on Windows the next copy can race a
 	# plugin file the reload still has open (os error 32), so retry.
@@ -124,7 +152,8 @@ Next steps:
        Reload settings
        Reload plugins
   2. DeepSeek widget: export DEEPSEEK_API_KEY (or ANTHROPIC_AUTH_TOKEN) in the
-     environment Tern starts from, or put it in ~/.zshrc.
+     environment Tern starts from, or put it in ~/.zshrc on macOS/Linux (use
+     the Tern environment / user environment variables on Windows).
   3. Remote Servers: open 远程服务器 to add/import servers. The plugin seeds the
      example root@203.0.113.10 until its inventory is edited.
   4. Run ./scripts/doctor.sh to check plugin, theme, omp settings and dependency state.

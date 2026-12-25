@@ -122,8 +122,10 @@ def main():
         "cost": round(cost, 6),
         "generatedAt": int(time.time()),
     }
-    json.dump(result, sys.stdout, ensure_ascii=False, separators=(",", ":"))
-    sys.stdout.write("\n")
+    sys.stdout.buffer.write(
+        json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    sys.stdout.buffer.write(b"\n")
 
 
 if __name__ == "__main__":

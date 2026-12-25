@@ -28,4 +28,5 @@ tern plugin install github.com/jwl93/tern-related/plugins/omp-sessions
 
 - omp sessions saved under `~/.omp/agent/sessions/` (or `OMP_SESSIONS_DIR`).
 - Python 3 on `PATH` for `sessions.py` (`/usr/bin/python3` on macOS, `python` on Windows; override with `PYTHON_BIN`).
+- Windows: the window plugin derives the Tern control endpoint `\\.\pipe\tern-<USERNAME>-admin` for the tab-bar geometry lookup, and `sessions.py` writes UTF-8 bytes so Chinese titles load regardless of the console code page.
 - The horizontal top tab bar layout; the entry hides itself on vertical or side tab bars.

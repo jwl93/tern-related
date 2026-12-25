@@ -571,7 +571,7 @@ local function on_line(state, line)
 	end
 end
 
-local function start_operation(state, cx, action: string, target: string, label: string, entryId: string?)
+local function start_operation(state, cx, action: string, target: string, label: string, entryId: string?, pluginId: string?)
 	state.cx = cx
 	if state.busy then
 		return
@@ -588,7 +588,8 @@ local function start_operation(state, cx, action: string, target: string, label:
 		end,
 		function(ev)
 			finish_operation(state, ev)
-		end
+		end,
+		pluginId
 	)
 	if not child then
 		state.message = { tone = "error", text = "无法运行 tern：" .. tostring(err) }
@@ -682,7 +683,7 @@ local function install_selected(state, cx): boolean
 		return false
 	end
 	local action = if inst then "update" else "install"
-	start_operation(state, cx, action, entry.installSrc, entry.name, entry.id)
+	start_operation(state, cx, action, entry.installSrc, entry.name, entry.id, inst and inst.id or nil)
 	return true
 end
 

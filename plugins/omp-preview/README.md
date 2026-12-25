@@ -23,4 +23,5 @@ tern plugin install github.com/jwl93/tern-related/plugins/omp-preview
 ## Requirements
 
 - Tern 自带的内置浏览器块可用。
+- 左侧停靠栏（agent-panel）会把 `.tn-stage` 整体推到停靠栏右侧，因此本插件不再额外为停靠栏加 padding，聊天内容直接贴窗格左缘铺满。
 - 无需额外 Python / 外部依赖。

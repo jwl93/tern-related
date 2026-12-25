@@ -32,7 +32,8 @@ tern plugin install github.com/jwl93/tern-related/plugins/omp-commands
 
 - omp (managed by Tern).
 - Python 3 on `PATH` to read todo snapshots (`/usr/bin/python3` on macOS,
-  `python` on Windows; override with `PYTHON_BIN`).
+  `python` on Windows; override with `PYTHON_BIN`). On Windows the script
+  writes UTF-8 bytes so non-ASCII todo text does not depend on the console code page.
 
 ## Files
 

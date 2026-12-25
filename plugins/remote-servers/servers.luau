@@ -149,10 +149,13 @@ end
 
 function M.shell_quote(s: string): string
 	if tern.runtime.os == "windows" then
-		if s ~= "" and string.find(s, "[%s\"'&|<>^%%!()]") == nil then
+		-- Tern's Windows shell is PowerShell. Leave simple tokens bare so
+		-- `ssh` stays the command; quote anything else with PowerShell's
+		-- literal single quotes (an inner quote doubles), not C-style \"...
+		if s ~= "" and string.find(s, "[%s\"'&|<>^%%!()%$`;]") == nil then
 			return s
 		end
-		return '"' .. string.gsub(s, '"', '\\"') .. '"'
+		return "'" .. string.gsub(s, "'", "''") .. "'"
 	end
 	return "'" .. string.gsub(s, "'", "'\\''") .. "'"
 end

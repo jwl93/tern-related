@@ -165,7 +165,7 @@ if [[ -n "${DEEPSEEK_API_KEY:-}" || -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
 elif [[ -f "$USER_HOME/.zshrc" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(DEEPSEEK_API_KEY|ANTHROPIC_AUTH_TOKEN)[[:space:]]*=' "$USER_HOME/.zshrc"; then
 	ok "DeepSeek API key: present in ~/.zshrc"
 else
-	warn "DeepSeek API key not found (set DEEPSEEK_API_KEY in Tern's environment or ~/.zshrc)"
+	warn "DeepSeek API key not found (set DEEPSEEK_API_KEY/ANTHROPIC_AUTH_TOKEN in Tern's environment, or ~/.zshrc on macOS/Linux)"
 fi
 
 echo

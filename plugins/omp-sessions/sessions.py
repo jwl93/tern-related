@@ -88,7 +88,11 @@ def main():
                 if item is not None:
                     items.append(item)
     items.sort(key=lambda item: item["mtime"], reverse=True)
-    json.dump(items[:LIMIT], sys.stdout, ensure_ascii=False)
+    # Tern spawns Python without a UTF-8 console on Windows; write bytes so
+    # non-ASCII session titles never fail on the console code page.
+    sys.stdout.buffer.write(
+        json.dumps(items[:LIMIT], ensure_ascii=False).encode("utf-8")
+    )
 
 
 if __name__ == "__main__":

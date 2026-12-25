@@ -89,6 +89,12 @@ local function tern_bin(): string
 	if tern.runtime.os == "windows" then
 		local local_app = tern.getenv("LOCALAPPDATA")
 		if local_app and local_app ~= "" then
+			-- tern.com is the console wrapper; it propagates exit codes and
+			-- captured output to the spawning process, unlike the GUI tern.exe.
+			local com = local_app .. "/Programs/Tern/tern.com"
+			if tern.fs.exists(com) then
+				return com
+			end
 			local exe = local_app .. "/Programs/Tern/tern.exe"
 			if tern.fs.exists(exe) then
 				return exe
@@ -458,28 +464,41 @@ end
 -- and `on_exit` receives `{pid, status, stdout, stderr, timed_out}`. The
 -- child outlives a plugin reload; host.luau's process_exit handler picks the
 -- end up there.
-function M.start_operation(action: string, target: string, on_line: ((string) -> ())?, on_exit: ((any) -> ())?)
+function M.start_operation(action: string, target: string, on_line: ((string) -> ())?, on_exit: ((any) -> ())?, plugin_id: string?)
 	local args: { string } = { "plugin" }
-	if action == "install" then
-		table.insert(args, "install")
-		table.insert(args, target)
-	elseif action == "update" then
-		table.insert(args, "install")
-		table.insert(args, "--force")
-		table.insert(args, target)
-	elseif action == "remove" then
-		table.insert(args, "remove")
-		table.insert(args, target)
-	elseif action == "unlink" then
-		table.insert(args, "unlink")
-		table.insert(args, target)
-	else
-		return nil, "unknown operation " .. tostring(action)
-	end
-
 	local argv: { string } = { tern_bin() }
-	for _, a in ipairs(args) do
-		table.insert(argv, a)
+	if action == "update" and tern.runtime.os == "windows" and type(plugin_id) == "string" and plugin_id ~= "" then
+		-- A running Tern holds loaded plugin files open on Windows, so
+		-- install --force fails with os error 32. Unload/remove first, then
+		-- install the update in one PowerShell command chain.
+		local function psq(s: string): string
+			return "'" .. string.gsub(s, "'", "''") .. "'"
+		end
+		local tern = psq(tern_bin())
+		local command = "& " .. tern .. " plugin remove " .. psq(plugin_id)
+			.. "; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; & "
+			.. tern .. " plugin install " .. psq(target) .. " --force; exit $LASTEXITCODE"
+		argv = { "powershell.exe", "-NoProfile", "-Command", command }
+	else
+		if action == "install" then
+			table.insert(args, "install")
+			table.insert(args, target)
+		elseif action == "update" then
+			table.insert(args, "install")
+			table.insert(args, "--force")
+			table.insert(args, target)
+		elseif action == "remove" then
+			table.insert(args, "remove")
+			table.insert(args, target)
+		elseif action == "unlink" then
+			table.insert(args, "unlink")
+			table.insert(args, target)
+		else
+			return nil, "unknown operation " .. tostring(action)
+		end
+		for _, a in ipairs(args) do
+			table.insert(argv, a)
+		end
 	end
 
 	local ok, child_or_err = pcall(tern.process.spawn, argv, {

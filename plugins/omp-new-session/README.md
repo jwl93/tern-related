@@ -25,4 +25,4 @@ tern plugin install github.com/jwl93/tern-related/plugins/omp-new-session
 ## Requirements
 
 - Tern with omp (managed by Tern) and a saved omp session file for `omp --fork`.
-- The Tern daemon socket (used by the `tern ctl dump` geometry lookup).
+- The Tern daemon socket (used by the `tern ctl dump` geometry lookup); on Windows the plugin derives the named pipe `\\.\pipe\tern-<USERNAME>-admin`.

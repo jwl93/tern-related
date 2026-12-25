@@ -1,7 +1,7 @@
 schema = 1
 id = "omp-preview"
 name = "OMP Preview"
-version = "0.1.2"
+version = "0.1.3"
 description = "把 omp 聊天内容靠左对齐并铺满窗格宽度（不再居中留白），并在打开右侧浏览器预览时把分屏比例固定为约 60/40，让网页停靠在聊天区右边。"
 icon = "browser"
 window = "window.luau"

@@ -92,7 +92,9 @@ end
 local function shell_quote(path: string): string
 	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
 	if os_name == "windows" then
-		return '"' .. path .. '"'
+		-- Tern's Windows shell is PowerShell; single quotes keep paths with
+		-- spaces or `$` literal (an inner quote doubles).
+		return "'" .. string.gsub(path, "'", "''") .. "'"
 	end
 	return "'" .. string.gsub(path, "'", "'\\''") .. "'"
 end
@@ -102,11 +104,20 @@ local function control_socket(): string
 	if type(env_sock) == "string" and env_sock ~= "" then
 		return env_sock
 	end
+	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
+	if os_name == "windows" then
+		-- Window plugins do not inherit a pane's TERN_PANE_SOCKET. Tern's
+		-- Windows daemon/window control endpoint is the named pipe below.
+		local user = tern.getenv("USERNAME") or tern.getenv("USER") or ""
+		if type(user) == "string" and user ~= "" then
+			return "\\\\.\\pipe\\tern-" .. user .. "-admin"
+		end
+		return ""
+	end
 	local home = tern.getenv("HOME")
 	if type(home) ~= "string" or home == "" then
 		return ""
 	end
-	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
 	if os_name == "macos" then
 		return home .. "/Library/Application Support/Tern/daemon.sock"
 	end
@@ -436,7 +447,7 @@ local function resume_entry(cx: any, entry: any)
 			end
 		end)
 		if cwd == "" then
-			cwd = tostring(tern.getenv("HOME") or "/")
+			cwd = tostring(tern.getenv("HOME") or tern.getenv("USERPROFILE") or "/")
 		end
 	end
 	local command = "omp --resume " .. shell_quote(entry.path)

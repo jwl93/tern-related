@@ -56,6 +56,9 @@ tern plugin install github.com/jwl93/tern-related/plugins/remote-servers
   reads the server context and produces explained, copy-ready commands with
   risks and rollback notes. It is told not to execute mutating commands.
 
+On Windows, the terminal launcher uses PowerShell single-quote quoting for
+paths or SSH arguments containing spaces or special characters.
+
 ## Keyboard
 
 | Key | Action |

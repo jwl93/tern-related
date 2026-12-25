@@ -29,7 +29,7 @@ Tern 插件 `quote-watch`：在 Tern 底部的小组件栏里一眼看自选股�
 
 ## 自选列表
 
-平时在小组件里用 `选股…` 增删即可；也可以直接改文件：`~/Library/Application Support/Tern/plugin-data/quote-watch/watchlist.json`
+平时在小组件里用 `选股…` 增删即可；也可以直接改文件：`~/.config/tern/plugin-data/quote-watch/watchlist.json`（macOS 为 `~/Library/Application Support/Tern/plugin-data/quote-watch/watchlist.json`，Windows 为 `%LOCALAPPDATA%\Tern\plugin-data\quote-watch\watchlist.json`）
 
 ```json
 ["hk02513", "sh600519", "sz000001", "usNVDA"]

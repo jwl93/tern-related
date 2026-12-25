@@ -59,7 +59,9 @@ end
 local function shell_quote(path: string): string
 	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
 	if os_name == "windows" then
-		return '"' .. path .. '"'
+		-- Tern's Windows shell is PowerShell; single quotes keep paths with
+		-- spaces or `$` literal (an inner quote doubles).
+		return "'" .. string.gsub(path, "'", "''") .. "'"
 	end
 	return "'" .. string.gsub(path, "'", "'\\''") .. "'"
 end
@@ -91,11 +93,20 @@ local function control_socket(): string
 	if type(env_sock) == "string" and env_sock ~= "" then
 		return env_sock
 	end
+	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
+	if os_name == "windows" then
+		-- Window plugins do not inherit a pane's TERN_PANE_SOCKET. Tern's
+		-- Windows daemon/window control endpoint is the named pipe below.
+		local user = tern.getenv("USERNAME") or tern.getenv("USER") or ""
+		if type(user) == "string" and user ~= "" then
+			return "\\\\.\\pipe\\tern-" .. user .. "-admin"
+		end
+		return ""
+	end
 	local home = tern.getenv("HOME")
 	if type(home) ~= "string" or home == "" then
 		return ""
 	end
-	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
 	if os_name == "macos" then
 		return home .. "/Library/Application Support/Tern/daemon.sock"
 	end
@@ -149,13 +160,19 @@ local function composer_state(cx: any): any
 	if agent == nil then
 		return nil
 	end
+	-- Read only the dock region: on long sessions the full surface can hit
+	-- its node budget before the dock, leaving surf.dock empty.
 	local ok_surf, surf = pcall(function()
-		return cx.session:surface(pane, { nodes = 5000, max_chars = 64000 })
+		return cx.session:surface(pane, { root = "dock", nodes = 500, max_chars = 40000 })
 	end)
-	if not ok_surf or type(surf) ~= "table" or type(surf.dock) ~= "table" then
+	if not ok_surf or type(surf) ~= "table" then
 		return nil
 	end
-	local editor = find_editor(surf.dock)
+	local dock = if type(surf.dock) == "table" then surf.dock else surf.main
+	if type(dock) ~= "table" then
+		return nil
+	end
+	local editor = find_editor(dock)
 	if editor == nil or type(editor.p) ~= "table" then
 		return nil
 	end

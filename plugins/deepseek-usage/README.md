@@ -28,7 +28,9 @@ The API key is read from the environment Tern starts from, or from `~/.zshrc`:
 export DEEPSEEK_API_KEY='sk-...'
 ```
 
-`ANTHROPIC_AUTH_TOKEN` is also accepted as a fallback.
+`ANTHROPIC_AUTH_TOKEN` is also accepted as a fallback. On Windows, set one of
+these variables in the environment Tern starts from (user/system environment
+variables); `~/.zshrc` is only used on macOS/Linux.
 
 ## Requirements
 

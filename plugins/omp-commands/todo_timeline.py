@@ -91,7 +91,9 @@ def main():
     except OSError:
         print("[]")
         return
-    print(json.dumps(snapshots, ensure_ascii=False))
+    sys.stdout.buffer.write(
+        json.dumps(snapshots, ensure_ascii=False).encode("utf-8")
+    )
 
 
 if __name__ == "__main__":
