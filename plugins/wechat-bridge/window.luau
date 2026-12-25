@@ -1,7 +1,8 @@
 --!nonstrict
--- Offers the WeChat ClawBot bridge widget. The bridge project writes account,
--- binding and heartbeat JSON under its .state directory; this half polls those
--- files locally and refreshes the widget when the snapshot changes.
+-- Offers the WeChat ClawBot bridge widget. The bridge project writes binding
+-- and heartbeat JSON under its .state directory; this half polls those files
+-- locally and refreshes the widget when the snapshot changes. It never reads
+-- account.json, which contains the WeChat login token.
 
 local widget = require("./widget")
 
@@ -14,7 +15,14 @@ local STATE_DIR = (function()
 	if ok and type(value) == "string" and value ~= "" then
 		return value
 	end
-	return "C:/share/work/terns/wechat-clawbot-bridge/.state"
+	local home = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
+	if home ~= "" then
+		return home .. "/.wechat-clawbot-bridge/.state"
+	end
+	if tern.plugin and type(tern.plugin.data) == "string" and tern.plugin.data ~= "" then
+		return tern.plugin.data .. "/state"
+	end
+	return ".state"
 end)()
 
 local snapshot: any = {}
@@ -34,18 +42,16 @@ end
 
 local function loadSnapshot(): any
 	local nowMs = os.time() * 1000
-	local rawAccount = readJson("account.json")
 	local rawConfig = readJson("bridge.json")
 	local rawState = readJson("bridge-state.json")
 	local rawHeartbeat = readJson("heartbeat.json")
 
+	-- heartbeat.json carries botId/userId and never contains the login token.
 	local account = nil
-	if type(rawAccount) == "table" and rawAccount.botId ~= nil then
+	if type(rawHeartbeat) == "table" and (rawHeartbeat.botId ~= nil or rawHeartbeat.userId ~= nil) then
 		account = {
-			botId = tostring(rawAccount.botId or ""),
-			userId = tostring(rawAccount.userId or ""),
-			baseUrl = tostring(rawAccount.baseUrl or ""),
-			savedAt = tostring(rawAccount.savedAt or ""),
+			botId = tostring(rawHeartbeat.botId or ""),
+			userId = tostring(rawHeartbeat.userId or ""),
 		}
 	end
 
