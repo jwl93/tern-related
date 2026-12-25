@@ -17,7 +17,8 @@ in-Tern marketplace:
 
 - fetches and caches `list.yml` from Awesome Tern (GitHub contents API raw, then raw.githubusercontent.com, then jsDelivr fallback; 6 h TTL)
 - searches names, descriptions, categories, sources, and kinds
-- filters by type (全部 / 插件 / 已安装 / 应用 / 其他, with live counts)
+- filters by type (全部 / 插件 / 已安装 / 应用 / 其他); tab counts follow the
+  active search, 分类 and 来源 filters
 - filters by **分类** (grouped Awesome Tern categories with facet counts) and
   **来源** (GitHub owner or site host), both searchable and counted against the
   other active filters

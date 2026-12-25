@@ -387,6 +387,42 @@ local function select_option_label(options: { any }, value: string): string?
 	return nil
 end
 
+-- Counts on the type tabs, facet-counted against the active search,
+-- category and source filters but ignoring the current type tab.
+local function tab_counts(state)
+	local tokens = catalog.tokens(state.query)
+	local category = category_value(state)
+	local source = source_value(state)
+	local counts = { all = 0, plugin = 0, installed = 0, app = 0, other = 0 }
+	local function matches(entry, inst)
+		return category_matches(entry, category)
+			and source_matches(entry, source)
+			and catalog.matches(entry, tokens, inst)
+	end
+	for _, e in ipairs(store.catalog_entries()) do
+		local inst = store.installed_for(e)
+		if matches(e, inst) then
+			counts.all += 1
+			if e.kind == "plugin" then
+				counts.plugin += 1
+			elseif e.kind == "app" then
+				counts.app += 1
+			else
+				counts.other += 1
+			end
+			if inst then
+				counts.installed += 1
+			end
+		end
+	end
+	for _, orphan in ipairs(store.orphan_entries()) do
+		if matches(orphan, orphan.orphan) then
+			counts.installed += 1
+		end
+	end
+	return counts
+end
+
 local function has_active_filters(state): boolean
 	return state.query ~= ""
 		or (state.filter or "all") ~= "all"
@@ -871,6 +907,7 @@ end
 
 local function main_view(state, cx): any
 	local counts = store.counts()
+	local tc = tab_counts(state)
 	local entries_list = store.catalog_entries()
 	local loading = store.catalog_loading()
 	local cat_err = store.catalog_error()
@@ -924,11 +961,11 @@ local function main_view(state, cx): any
 	local has_warning = cat_err ~= nil or inst_err ~= nil
 
 	local filters = {
-		{ id = "all", label = { ui.span("全部 "), ui.span(tostring(counts.total), "muted") } },
-		{ id = "plugin", label = { ui.span("插件 "), ui.span(tostring(counts.plugin), "muted") } },
-		{ id = "installed", label = { ui.span("已安装 "), ui.span(tostring(counts.installed), "muted") } },
-		{ id = "app", label = { ui.span("应用 "), ui.span(tostring(counts.app), "muted") } },
-		{ id = "other", label = { ui.span("其他 "), ui.span(tostring(counts.other), "muted") } },
+		{ id = "all", label = "全部 " .. tostring(tc.all) },
+		{ id = "plugin", label = "插件 " .. tostring(tc.plugin) },
+		{ id = "installed", label = "已安装 " .. tostring(tc.installed) },
+		{ id = "app", label = "应用 " .. tostring(tc.app) },
+		{ id = "other", label = "其他 " .. tostring(tc.other) },
 	}
 
 	local input = ui.node("input", {
@@ -1418,7 +1455,7 @@ tern.block.define("market", {
 		local inst = if selected then store.installed_for(selected) else nil
 
 		if ev.ev == "select" then
-			if ev.id == "main.filters" then
+			if ev.id == "main.toolbar.filters" then
 				for _, f in ipairs(FILTER_ORDER) do
 					if f == ev.item then
 						state.filter = f
