@@ -1,0 +1,11 @@
+schema = 1
+id = "omp-new-session"
+name = "OMP New Session"
+version = "0.1.0"
+description = "在 omp 输入框的发送按钮旁添加「新会话」按钮：把当前草稿发送到新的 omp 会话标签页，不发送到当前会话。"
+icon = "sparkle"
+window = "window.luau"
+
+[ui.panel]
+entry = "ui.luau"
+styles = ["button.css"]

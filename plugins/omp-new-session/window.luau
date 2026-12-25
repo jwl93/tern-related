@@ -1,0 +1,383 @@
+--!nonstrict
+-- Window half: adds a "New session" button beside the focused omp chat's send
+-- button. Reads the composer draft from the omp surface, starts a fresh omp
+-- session in a new tab with that draft, and clears the original draft so the
+-- current conversation is left untouched.
+
+local MOUNT_ID = "button"
+local POLL_MS = 250
+local GEOM_MS = 1000
+local BUTTON_W = 64
+local BUTTON_H = 32
+local GAP = 8
+local PAD_RIGHT = BUTTON_W + GAP
+
+local SELECTOR = 'section.tn-pane.foot.on [data-role="omp.composer.send"], section.tn-pane.foot.on [data-role="omp.composer.stop"]'
+
+local mounted = false
+local geom_request = false
+local current_pane: number? = nil
+local geom: any = nil
+local last_geom_try = -1e9
+local last_visible: boolean? = nil
+local last_enabled: boolean? = nil
+
+-- Reserve room in the focused omp composer bar for the new button, so the
+-- send/stop button shifts left instead of being covered.
+pcall(tern.css, "composer", string.format([[
+section.tn-pane.foot.on .sf-dock .sf-row:has(> [data-role="omp.composer.send"], > [data-role="omp.composer.stop"]) {
+	padding-right: %dpx !important;
+}
+]], PAD_RIGHT))
+
+pcall(tern.css, "place", [[
+.plugin-mount[data-plugin="omp-new-session"] .ons-btn {
+	left: -9999px !important;
+	top: -9999px !important;
+}
+]])
+
+local function trim(s: any): string
+	if type(s) ~= "string" then
+		return ""
+	end
+	local text = string.gsub(s, "^%s+", "")
+	text = string.gsub(text, "%s+$", "")
+	return text
+end
+
+local function one_line(s: any): string
+	if type(s) ~= "string" then
+		return ""
+	end
+	local text = string.gsub(s, "[%s\r\n\t]+", " ")
+	return trim(text)
+end
+
+local function toast(cx, level: string, text: string, sub: string?)
+	pcall(function()
+		cx:toast(level, text, sub)
+	end)
+end
+
+local function control_socket(): string
+	local env_sock = tern.getenv("TERN_PANE_SOCKET")
+	if type(env_sock) == "string" and env_sock ~= "" then
+		return env_sock
+	end
+	local home = tern.getenv("HOME")
+	if type(home) ~= "string" or home == "" then
+		return ""
+	end
+	local os_name = if tern.runtime then tostring(tern.runtime.os or "") else ""
+	if os_name == "macos" then
+		return home .. "/Library/Application Support/Tern/daemon.sock"
+	end
+	if os_name == "linux" then
+		local xdg = tern.getenv("XDG_CONFIG_HOME")
+		if type(xdg) == "string" and xdg ~= "" then
+			return xdg .. "/tern/daemon.sock"
+		end
+		return home .. "/.config/tern/daemon.sock"
+	end
+	return ""
+end
+
+local function find_editor(node: any): any
+	if type(node) ~= "table" then
+		return nil
+	end
+	if node.k == "editor" then
+		return node
+	end
+	if type(node.c) == "table" then
+		for _, child in ipairs(node.c) do
+			local found = find_editor(child)
+			if found ~= nil then
+				return found
+			end
+		end
+	end
+	return nil
+end
+
+-- The focused pane's omp composer state: nil when the focused pane is not an
+-- omp chat with a composer, else the agent info, pane id and draft text.
+local function composer_state(cx: any): any
+	local pane = cx.session:focused()
+	if pane == nil then
+		return nil
+	end
+	local agent = nil
+	local ok, agents = pcall(function()
+		return cx.agents:list()
+	end)
+	if ok and type(agents) == "table" then
+		for _, a in ipairs(agents) do
+			if type(a) == "table" and a.pane == pane and type(a.omp_session_file) == "string" then
+				agent = a
+				break
+			end
+		end
+	end
+	if agent == nil then
+		return nil
+	end
+	local ok_surf, surf = pcall(function()
+		return cx.session:surface(pane, { nodes = 5000, max_chars = 64000 })
+	end)
+	if not ok_surf or type(surf) ~= "table" or type(surf.dock) ~= "table" then
+		return nil
+	end
+	local editor = find_editor(surf.dock)
+	if editor == nil or type(editor.p) ~= "table" then
+		return nil
+	end
+	return {
+		pane = pane,
+		agent = agent,
+		text = tostring(editor.p.text or ""),
+	}
+end
+
+local function push_ui(visible: boolean, enabled: boolean)
+	if mounted and visible == last_visible and enabled == last_enabled then
+		return
+	end
+	last_visible = visible
+	last_enabled = enabled
+	local model = { visible = visible, enabled = enabled }
+	if not mounted then
+		local ok = pcall(tern.ui.mount, MOUNT_ID, {
+			ui = "panel",
+			slot = "overlay.panel",
+			model = model,
+			event = function() end,
+			closed = function()
+				mounted = false
+			end,
+		})
+		mounted = ok
+		return
+	end
+	local ok = pcall(tern.ui.update, MOUNT_ID, model)
+	if not ok then
+		mounted = false
+	end
+end
+
+local function set_place(x: number, y: number)
+	local css = string.format([[
+.plugin-mount[data-plugin="omp-new-session"] .ons-btn {
+	left: %.2fpx !important;
+	top: %.2fpx !important;
+}
+]], x, y)
+	pcall(tern.css, "place", css)
+end
+
+local function parse_send_rect(stdout: string): (number?, number?)
+	local ok, data = pcall(tern.json.decode, stdout)
+	if not ok or type(data) ~= "table" or type(data.elements) ~= "table" then
+		return nil, nil
+	end
+	for _, el in ipairs(data.elements) do
+		if type(el) == "table" and el.visible == true and type(el.rect) == "table" then
+			local rect = el.rect
+			local x, y, w, h = tonumber(rect[1]), tonumber(rect[2]), tonumber(rect[3]), tonumber(rect[4])
+			if x ~= nil and y ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0 then
+				return x + w + GAP, y + (h - BUTTON_H) / 2
+			end
+		end
+	end
+	return nil, nil
+end
+
+local function request_geometry(pane: number, force: boolean?)
+	if geom_request then
+		return
+	end
+	local now = tern.now()
+	if not force and now - last_geom_try < GEOM_MS then
+		return
+	end
+	last_geom_try = now
+	local sock = control_socket()
+	if sock == "" then
+		return
+	end
+	geom_request = true
+	local ok = pcall(tern.process.run, { "tern", "ctl", "dump", SELECTOR }, {
+		env = { TERN_PANE_SOCKET = sock },
+		timeout_ms = 2500,
+	}, function(result, cb_cx)
+		geom_request = false
+		if type(result) ~= "table" or result.status ~= 0 then
+			return
+		end
+		local x, y = parse_send_rect(tostring(result.stdout or ""))
+		if x == nil or y == nil then
+			return
+		end
+		if pane ~= current_pane then
+			return
+		end
+		geom = { pane = pane, x = x, y = y, at = tern.now() }
+		set_place(x, y)
+		if cb_cx ~= nil then
+			local ok_refresh, err = pcall(function()
+				local state = composer_state(cb_cx)
+				local visible = state ~= nil and state.pane == pane
+				local enabled = visible and trim(state.text) ~= ""
+				push_ui(visible, enabled)
+			end)
+			if not ok_refresh then
+				tern.log.warn("omp-new-session: " .. tostring(err))
+			end
+		end
+	end)
+	if not ok then
+		geom_request = false
+	end
+end
+
+local function refresh(cx: any)
+	if cx == nil then
+		return
+	end
+	local pane = cx.session:focused()
+	if pane == nil then
+		current_pane = nil
+		geom = nil
+		push_ui(false, false)
+		return
+	end
+	if pane ~= current_pane then
+		current_pane = pane
+		geom = nil
+		last_geom_try = -1e9
+		set_place(-9999, -9999)
+	end
+	local state = composer_state(cx)
+	if state == nil then
+		push_ui(false, false)
+		return
+	end
+	local have_geom = geom ~= nil and geom.pane == pane
+	if not have_geom then
+		request_geometry(pane, true)
+	elseif tern.now() - (geom.at or 0) >= GEOM_MS then
+		request_geometry(pane, false)
+	end
+	push_ui(have_geom, trim(state.text) ~= "")
+end
+
+local function clear_draft(cx: any, pane: number, draft: string)
+	-- Ctrl-U in omp's composer clears the draft; repeat per line for multi-line
+	-- drafts, then once more for safety on an empty composer (a no-op).
+	local lines = 1
+	for _ in string.gmatch(draft, "\n") do
+		lines = lines + 1
+	end
+	for _ = 1, lines + 1 do
+		pcall(function()
+			cx:run(pane, "\021")
+		end)
+	end
+end
+
+local function send_in_new_session(cx: any)
+	local state = composer_state(cx)
+	if state == nil then
+		return
+	end
+	local prompt = trim(state.text)
+	if prompt == "" then
+		toast(cx, "info", "没有可发送的内容", "先在当前输入框写下要问的问题")
+		return
+	end
+	local cwd = ""
+	if type(state.agent) == "table" and type(state.agent.cwd) == "string" then
+		cwd = state.agent.cwd
+	end
+	if cwd == "" then
+		pcall(function()
+			local p = cx.session:pane(state.pane)
+			if type(p) == "table" and type(p.cwd) == "string" then
+				cwd = p.cwd
+			end
+		end)
+	end
+	if cwd == "" then
+		toast(cx, "error", "无法在新会话发送", "当前标签没有可用的工作目录")
+		return
+	end
+	local ok, new_pane = pcall(function()
+		return cx.agents:start({ prompt = prompt, cwd = cwd, how = "tab" })
+	end)
+	if not ok then
+		toast(cx, "error", "在新会话发送失败", one_line(tostring(new_pane)))
+		return
+	end
+	clear_draft(cx, state.pane, state.text)
+	tern.timer(80, function(cx2)
+		refresh(cx2)
+	end)
+end
+
+local function tick(cx: any)
+	if cx ~= nil then
+		local ok, err = pcall(refresh, cx)
+		if not ok then
+			tern.log.warn("omp-new-session: " .. tostring(err))
+		end
+	end
+	tern.timer(POLL_MS, tick)
+end
+
+tern.command({
+	id = "send_new_session",
+	title = "在新会话发送当前输入",
+	description = "把当前 omp 输入框的草稿发送到一个新的 omp 会话标签页，不发送到当前会话",
+	group = "OMP New Session",
+	icon = "sparkle",
+	run = function(cx)
+		send_in_new_session(cx)
+	end,
+})
+
+tern.on("focus", function(_ev, cx)
+	pcall(refresh, cx)
+end)
+tern.on("split_resized", function(_ev, cx)
+	if geom ~= nil then
+		geom.at = 0
+	end
+	pcall(refresh, cx)
+end)
+tern.on("pane_created", function(_ev, cx)
+	pcall(refresh, cx)
+end)
+tern.on("pane_closed", function(_ev, cx)
+	pcall(refresh, cx)
+end)
+
+tern.ui.mount(MOUNT_ID, {
+	ui = "panel",
+	slot = "overlay.panel",
+	model = { visible = false, enabled = false },
+	event = function(ev, cx)
+		if type(ev) ~= "table" then
+			return
+		end
+		if tostring(ev.key or "") == "btn" and tostring(ev.ev or "") == "click" then
+			send_in_new_session(cx)
+		end
+	end,
+	closed = function()
+		mounted = false
+	end,
+})
+mounted = true
+
+tern.timer(POLL_MS, tick)
