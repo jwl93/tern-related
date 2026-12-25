@@ -6,3 +6,7 @@ display.toolActivity=hidden
 composer.predictions=false
 recap.enabled=false
 computer.enabled=true
+# Compact around 200K (DeepSeek gets slow past ~200K even with 99% prompt-cache hits)
+# instead of omp's default 690K cap for 1M-window models; shake first (local, no LLM call).
+compaction.thresholdTokens=200000
+compaction.methodOrder=["shake","soft"]
