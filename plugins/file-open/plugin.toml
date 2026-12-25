@@ -1,7 +1,7 @@
 schema = 1
 id = "file-open"
 name = "File Open"
-version = "0.1.0"
-description = "Opens files in the focused pane's slot (full tab area) instead of splitting beside it."
+version = "0.1.1"
+description = "Opens files in a new tab by default instead of replacing the current tab or splitting beside it."
 icon = "file"
 window = "window.luau"
