@@ -1,5 +1,5 @@
 --!nonstrict
--- Floating HUD with the latest commands of the focused omp session.
+-- Right-docked HUD with the latest commands of the focused omp session.
 -- The window half reads the focused agent's transcript through `cx.agents`
 -- and feeds a small model to the `panel` UI entry; it runs in every window.
 
@@ -13,10 +13,13 @@ local last_sig = ""
 local collapsed = tern.kv.get("collapsed") == true
 local on_event: any
 
--- Keep the HUD clear of the Files pane when it is open beside the stage.
-pcall(tern.css, "position", [[
-html:has(nav.ft.on) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	left: 352px !important;
+-- Share the right-hand dock column with the multi-agent panel: the HUD sits
+-- at its bottom and the stage gives up the column while the HUD is shown.
+pcall(tern.css, "dock", [[
+:root { --tern-dock-w: 412px; }
+@media (max-width: 1500px) { :root { --tern-dock-w: 332px; } }
+html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel > .tn-stage {
+	right: var(--tern-dock-w) !important;
 }
 ]])
 

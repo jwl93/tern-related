@@ -1,5 +1,5 @@
 --!nonstrict
--- Window half: a left-side panel of the agents working in the focused tab.
+-- Window half: a right-dock panel of the agents working in the focused tab.
 -- One tab is one project; a project may run several agents side by side.
 -- The window half reads `cx.agents` and `cx.session`, feeds the panel bundle,
 -- and handles its clicks and field submits.
@@ -16,12 +16,14 @@ local finished: { [number]: string } = {}
 local tasks: { [number]: string } = {}
 local field_epoch = 0
 
--- Keep the panel clear of the Files pane when it is open beside the stage.
--- The mount itself sits outside the stage, so a global sheet moves it right
--- while `nav.ft` (the Files pane) is shown.
-pcall(tern.css, "position", [[
-html:has(nav.ft.on) .plugin-mount[data-plugin="agent-panel"][data-ui="panel"] {
-	left: 352px !important;
+-- Dock column outside the session stage: the panel sits at its top and the
+-- command HUD at its bottom, while the stage gives up the column and Tern
+-- lays its splits out in the remaining width.
+pcall(tern.css, "dock", [[
+:root { --tern-dock-w: 412px; }
+@media (max-width: 1500px) { :root { --tern-dock-w: 332px; } }
+main#panel > .tn-stage {
+	right: var(--tern-dock-w) !important;
 }
 ]])
 

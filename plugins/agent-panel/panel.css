@@ -1,11 +1,12 @@
-/* Left-side multi-agent panel, mounted over the stage. Tern scopes entry
-   styles to .plugin-mount[data-plugin="agent-panel"][data-ui="panel"]. */
+/* Right-hand dock column outside the session stage, sharing the column with
+   the omp command HUD at the bottom. Tern scopes entry styles to
+   .plugin-mount[data-plugin="agent-panel"][data-ui="panel"]. */
 :scope {
 	position: fixed;
 	top: calc(var(--tn-bar, 38px) + 10px);
-	left: 12px;
-	right: auto;
-	width: 288px;
+	left: auto;
+	right: 12px;
+	width: calc(var(--tern-dock-w, 412px) - 12px);
 	max-width: calc(100vw - 24px);
 	zoom: var(--tn-zoom, 1);
 }
@@ -14,7 +15,7 @@
 	display: flex;
 	flex-direction: column;
 	width: 100%;
-	max-height: calc(100vh - var(--tn-bar, 38px) - 76px);
+	max-height: calc(50vh - 72px);
 	border-radius: 12px;
 	background: color-mix(in srgb, var(--bg-4, #17171a) 90%, transparent);
 	box-shadow:

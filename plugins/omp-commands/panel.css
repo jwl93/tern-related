@@ -1,12 +1,13 @@
-/* Floating command HUD, bottom-left over the stage, under the agent panel.
-   Tern scopes entry styles to .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
+/* Command HUD docked at the bottom of the right-hand column, below the
+   multi-agent panel. Tern scopes entry styles to
+   .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
 :scope {
 	position: fixed;
 	top: auto;
-	right: auto;
+	right: 12px;
 	bottom: 56px;
-	left: 12px;
-	width: 400px;
+	left: auto;
+	width: calc(var(--tern-dock-w, 412px) - 12px);
 	max-width: calc(100vw - 24px);
 	zoom: var(--tn-zoom, 1);
 }
@@ -16,7 +17,7 @@
 	flex-direction: column;
 	gap: 4px;
 	width: 100%;
-	max-height: min(420px, calc(100vh - 380px));
+	max-height: min(520px, calc(50vh - 64px));
 	padding: 8px 10px;
 	border-radius: 10px;
 	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
