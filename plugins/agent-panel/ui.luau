@@ -5,6 +5,7 @@
 local rows: { [number]: string } = {}
 local current: { [string]: string } = {}
 local field_epoch: number = 0
+local focused_row: number? = nil
 
 local function build_new(ui)
 	ui.el("new", "body", "div")
@@ -51,6 +52,20 @@ local function build(ui)
 	ui.text("empty", "此标签暂无智能体")
 
 	build_new(ui)
+
+	ui.el("grip", "root", "div")
+	ui.classes("grip", "ap-grip")
+	ui.attr("grip", "title", "拖动调整高度，双击恢复默认")
+	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
+		ui.bind("grip", name)
+	end
+
+	ui.el("wgrip", "root", "div")
+	ui.classes("wgrip", "ap-wgrip")
+	ui.attr("wgrip", "title", "拖动调整宽度，双击恢复默认")
+	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
+		ui.bind("wgrip", name)
+	end
 end
 
 local function create_row(ui, pane)
@@ -72,9 +87,26 @@ local function create_row(ui, pane)
 
 	ui.el(r .. "-name", r .. "-main", "span")
 	ui.classes(r .. "-name", "ap-a-name")
+	ui.bind(r .. "-name", "dblclick")
 
 	ui.el(r .. "-state", r .. "-main", "span")
 	ui.classes(r .. "-state", "ap-a-state")
+
+	ui.el(r .. "-edit-input", r .. "-head", "input")
+	ui.classes(r .. "-edit-input", "ap-input ap-a-input hidden")
+	ui.attr(r .. "-edit-input", "placeholder", "智能体名称")
+	ui.attr(r .. "-edit-input", "aria-label", "智能体名称")
+	ui.bind(r .. "-edit-input", "input")
+	ui.bind(r .. "-edit-input", "submit")
+	ui.bind(r .. "-edit-input", "blur")
+	ui.shortcut(r .. "-edit-input", "escape", "cancel_edit", { label = "取消重命名", category = "智能体面板" })
+
+	ui.el(r .. "-edit", r .. "-head", "div")
+	ui.classes(r .. "-edit", "ap-mini ap-edit")
+	ui.text(r .. "-edit", "✎")
+	ui.attr(r .. "-edit", "title", "重命名智能体")
+	ui.attr(r .. "-edit", "aria-label", "重命名智能体")
+	ui.bind(r .. "-edit", "click")
 
 	ui.el(r .. "-interrupt", r .. "-head", "div")
 	ui.classes(r .. "-interrupt", "ap-mini ap-interrupt hidden")
@@ -151,6 +183,11 @@ local function apply(ui, model)
 		build_new(ui)
 	end
 
+	local editing_num = tonumber(model.editing) or 0
+	local editing = if editing_num > 0 then editing_num else nil
+	local edit_value = tostring(model.edit_value or "")
+	local focus_key: string? = nil
+
 	local agents = if type(model.agents) == "table" then model.agents else {}
 	local present: { [number]: boolean } = {}
 	for _, a in ipairs(agents) do
@@ -161,6 +198,9 @@ local function apply(ui, model)
 			if r == nil then
 				r = create_row(ui, pane)
 			end
+			if editing == pane then
+				focus_key = r .. "-edit-input"
+			end
 			local tone = tostring(a.tone or "idle")
 			local classes = "ap-agent tone-" .. tone
 			if a.unread then
@@ -170,6 +210,17 @@ local function apply(ui, model)
 				classes = classes .. " active"
 			end
 			ui.classes(r, classes)
+			ui.classes(r .. "-main", if editing == pane then "ap-a-main hidden" else "ap-a-main")
+			ui.classes(
+				r .. "-edit-input",
+				if editing == pane then "ap-input ap-a-input" else "ap-input ap-a-input hidden"
+			)
+			ui.classes(r .. "-edit", if editing == pane then "ap-mini ap-edit hidden" else "ap-mini ap-edit")
+			if editing == pane then
+				sync_field(ui, r .. "-edit-input", edit_value, false)
+			else
+				current[r .. "-edit-input"] = nil
+			end
 			ui.text(r .. "-name", tostring(a.name or "agent"))
 			ui.attr(r .. "-name", "title", tostring(a.meta or a.name or ""))
 			ui.classes(r .. "-dot", "ap-dot tone-" .. tone)
@@ -189,7 +240,14 @@ local function apply(ui, model)
 			ui.remove(r)
 			rows[pane] = nil
 			current[r .. "-input"] = nil
+			current[r .. "-edit-input"] = nil
 		end
+	end
+	if focus_key ~= nil and focused_row ~= editing then
+		focused_row = editing
+		pcall(ui.focus, focus_key)
+	elseif editing == nil then
+		focused_row = nil
 	end
 
 	local has_agents = count > 0 and #agents > 0
@@ -207,6 +265,14 @@ local function on_event(ui, ev)
 	end
 	local key = tostring(ev.key or "")
 	local name = tostring(ev.ev or "")
+	if name == "pointerdown" or name == "pointermove" or name == "pointerup" or name == "pointercancel" then
+		ui.send(
+			key,
+			name,
+			string.format("%.3f,%.3f,%s", tonumber(ev.clientX) or 0, tonumber(ev.clientY) or 0, tostring(ev.pointerId or ""))
+		)
+		return
+	end
 	if name == "input" then
 		current[key] = tostring(ev.value or "")
 		ui.send(key, name, current[key])

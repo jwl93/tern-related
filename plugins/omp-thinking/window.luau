@@ -17,6 +17,40 @@ local FULL_IDLE_MS = 5000
 local mounted = false
 local last_sig = ""
 local collapsed = tern.kv.get("collapsed") == true
+local KV_HEIGHT = "height"
+local function clamp_delta(v: any): number
+	local n = tonumber(v)
+	if n == nil or n ~= n then
+		return 0
+	end
+	n = math.floor(n + 0.5)
+	if n < -900 then
+		return -900
+	end
+	if n > 1200 then
+		return 1200
+	end
+	return n
+end
+local height_delta = clamp_delta(tern.kv.get(KV_HEIGHT))
+local drag: any = nil
+local function size_css(): string
+	if height_delta == 0 then
+		return ""
+	end
+	local expr = if height_delta > 0
+		then string.format("calc(clamp(140px, 26vh, 360px) + %dpx)", height_delta)
+		else string.format("calc(clamp(140px, 26vh, 360px) - %dpx)", -height_delta)
+	local eff = string.format(
+		"clamp(72px, %s, calc(100vh - var(--tn-bar, 38px) - 192px))",
+		expr
+	)
+	return ":root { --thk-h: " .. eff .. "; }"
+end
+local function apply_size_css()
+	pcall(tern.css, "size", size_css())
+end
+apply_size_css()
 local full_at = -1e9
 local root_target: string? = nil
 local cached: any = nil
@@ -30,59 +64,9 @@ local stamps_at = -1e9
 local guarded_update: any = nil
 
 pcall(tern.css, "thinking-dock", [[
-:root {
-	--thk-h: clamp(160px, 26vh, 360px);
-	--thk-c: 38px;
-}
 /* Thought blocks belong to the thinking panel, not the chat stream. */
 .sf-main [data-chat-part="thought"] {
 	display: none !important;
-}
-/* Keep the thinking panel in the dock under the multi-agent panel. */
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-thinking"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 48px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden) .plugin-mount[data-plugin="omp-thinking"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 10px) !important;
-}
-/* Push the omp commands panel below the thinking panel while it shows. */
-html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(30vh + var(--tn-bar, 38px) + 20px + var(--thk-h) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(70vh - var(--tn-bar, 38px) - 76px - var(--thk-h) - 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(30vh + var(--tn-bar, 38px) + 20px + var(--thk-c) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(70vh - var(--tn-bar, 38px) - 76px - var(--thk-c) - 8px) !important;
-}
-/* Multi-agent panel collapsed: dock starts at bar + 48px. */
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 48px + var(--thk-h) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 124px - var(--thk-h) - 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 48px + var(--thk-c) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 124px - var(--thk-c) - 8px) !important;
-}
-/* Multi-agent panel hidden: dock starts at bar + 10px. */
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 10px + var(--thk-h) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 76px - var(--thk-h) - 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 10px + var(--thk-c) + 8px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 76px - var(--thk-c) - 8px) !important;
 }
 ]])
 
@@ -582,14 +566,50 @@ guarded_update = function(cx: any)
 end
 
 on_event = function(ev: any, cx: any)
-	if type(ev) ~= "table" or ev.ev ~= "click" then
+	if type(ev) ~= "table" then
 		return
 	end
-	if tostring(ev.key or "") == "head" then
+	local kind = tostring(ev.ev or "")
+	local key = tostring(ev.key or "")
+	if kind == "click" and key == "head" then
 		collapsed = not collapsed
 		tern.kv.set("collapsed", collapsed)
 		full_at = -1e9
 		guarded_update(cx)
+		return
+	end
+	if key == "grip" and kind == "dblclick" then
+		height_delta = 0
+		tern.kv.set(KV_HEIGHT, 0)
+		apply_size_css()
+		return
+	end
+	if key == "grip" and kind == "pointerdown" then
+		drag = {
+			start_y = tonumber(ev.clientY) or 0,
+			base = height_delta,
+			pointer = tostring(ev.pointerId or ""),
+		}
+		return
+	end
+	if drag ~= nil and (kind == "pointermove" or kind == "pointerup" or kind == "pointercancel") then
+		local pid = tostring(ev.pointerId or "")
+		if drag.pointer == "" or pid == "" or drag.pointer == pid then
+			if kind ~= "pointercancel" then
+				local y = tonumber(ev.clientY)
+				if y ~= nil then
+					local next_delta = clamp_delta(drag.base + (y - drag.start_y))
+					if next_delta ~= height_delta then
+						height_delta = next_delta
+						apply_size_css()
+					end
+				end
+			end
+			if kind == "pointerup" or kind == "pointercancel" then
+				tern.kv.set(KV_HEIGHT, height_delta)
+				drag = nil
+			end
+		end
 	end
 end
 

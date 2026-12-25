@@ -66,6 +66,13 @@ local function build(ui)
 		ui.classes(row .. "-p", "hud-tprog")
 	end
 
+	ui.el("grip", "hud", "div")
+	ui.classes("grip", "hud-grip")
+	ui.attr("grip", "title", "拖动调整高度，双击恢复默认")
+	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
+		ui.bind("grip", name)
+	end
+
 	ui.el("rows", "hud", "div")
 	ui.classes("rows", "hud-rows")
 	for i = 1, MAX_ROWS do

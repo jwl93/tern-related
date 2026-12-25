@@ -23,7 +23,9 @@ tern plugin install github.com/jwl93/tern-related/plugins/omp-commands
 - Header shows the agent state and total command count; clicking the title
   collapses or expands the panel (state kept in plugin `kv`).
 - Shares the left dock column with `agent-panel` and `omp-thinking`, moving
-  below the thinking panel while it is visible.
+  below the thinking panel while it is visible and taking the remaining column
+  height. Drag its bottom grip to shorten it, or double-click the grip to
+  restore the default height (stored in plugin `kv`).
 - Only appears when the focused pane is an omp chat session.
 
 ## Requirements

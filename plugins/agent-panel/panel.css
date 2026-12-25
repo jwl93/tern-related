@@ -1,6 +1,22 @@
 /* Left-hand dock column outside the session stage; the omp command HUD sits
    directly below this panel. Tern scopes entry styles to
    .plugin-mount[data-plugin="agent-panel"][data-ui="panel"]. */
+
+/* Shared left-dock geometry. Dynamic sizes are written by each plugin's
+   tern.css("size", ...) sheet as final variables so all three panels line up. */
+:root {
+	--tern-dock-w: 420px;
+	--tern-dock-panel: 400px;
+	--tern-files-w: 240px;
+	--tern-dock-gap: 8px;
+	--tern-dock-bottom: 56px;
+	--ap-h: 30vh;
+	--ap-c: 38px;
+	--thk-h: clamp(140px, 26vh, 360px);
+	--thk-c: 38px;
+	--cmd-delta: 0px;
+}
+
 :scope {
 	position: fixed;
 	top: calc(var(--tn-bar, 38px) + 10px);
@@ -12,10 +28,12 @@
 }
 
 .ap-panel {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	width: 100%;
-	height: 30vh;
+	height: clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px));
+	box-sizing: border-box;
 	border-radius: 12px;
 	background: color-mix(in srgb, var(--bg-4, #17171a) 90%, transparent);
 	box-shadow:
@@ -110,11 +128,52 @@
 }
 
 .ap-panel.collapsed {
-	height: auto;
+	height: var(--ap-c, 38px);
+}
+
+.ap-panel.collapsed .ap-head {
+	height: 100%;
+	box-sizing: border-box;
+	border-bottom: 0;
 }
 
 .ap-panel.collapsed .ap-body {
 	display: none;
+}
+
+.ap-grip {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 8px;
+	z-index: 4;
+	cursor: ns-resize;
+	pointer-events: auto;
+	background: linear-gradient(var(--l2, rgba(255, 255, 255, 0.18)), var(--l2, rgba(255, 255, 255, 0.18))) center calc(100% - 2px) / 34px 2px no-repeat;
+}
+
+.ap-grip:hover {
+	background: linear-gradient(var(--accent, #6ea8fe), var(--accent, #6ea8fe)) center calc(100% - 2px) / 34px 2px no-repeat;
+}
+
+.ap-panel.collapsed .ap-grip {
+	display: none;
+}
+
+.ap-wgrip {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 6px;
+	z-index: 5;
+	cursor: ew-resize;
+	pointer-events: auto;
+}
+
+.ap-wgrip:hover {
+	background: color-mix(in srgb, var(--accent, #6ea8fe) 28%, transparent);
 }
 
 .ap-body {
@@ -194,6 +253,22 @@
 	gap: 6px;
 	min-width: 0;
 	cursor: pointer;
+}
+
+.ap-a-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 22px;
+	font-size: 12px;
+}
+
+.ap-edit {
+	opacity: 0.55;
+}
+
+.ap-edit:hover {
+	opacity: 1;
+	color: var(--accent, #6ea8fe);
 }
 
 .ap-a-name {

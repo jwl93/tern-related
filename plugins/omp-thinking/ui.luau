@@ -21,6 +21,13 @@ local function build(ui)
 	ui.el("toggle", "head", "span")
 	ui.classes("toggle", "thk-toggle")
 
+	ui.el("grip", "hud", "div")
+	ui.classes("grip", "thk-grip")
+	ui.attr("grip", "title", "拖动调整高度，双击恢复默认")
+	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
+		ui.bind("grip", name)
+	end
+
 	ui.el("body", "hud", "div")
 	ui.classes("body", "thk-body")
 	for i = 1, MAX_STEPS do

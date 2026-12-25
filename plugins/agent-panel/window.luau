@@ -7,6 +7,9 @@
 local MOUNT_ID = "panel"
 local POLL_MS = 1000
 local KV_COLLAPSED = "collapsed"
+local KV_HEIGHT = "height"
+local KV_WIDTH = "width"
+local KV_TITLES = "titles"
 
 local mounted = false
 local last_sig = ""
@@ -20,8 +23,6 @@ local field_epoch = 0
 -- the command HUD directly below it. The main border shifts the whole stage
 -- (Files pane included) right, so Tern lays its splits out beside the dock.
 pcall(tern.css, "dock", [[
-:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; --tern-files-w: 240px; }
-@media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
 html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
 html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
@@ -77,6 +78,65 @@ local function basename(path: any): string
 	end
 	return name
 end
+
+local function clamp_int(v: any, lo: number, hi: number): number
+	local n = tonumber(v)
+	if n == nil or n ~= n then
+		return 0
+	end
+	n = math.floor(n + 0.5)
+	if n < lo then
+		return lo
+	end
+	if n > hi then
+		return hi
+	end
+	return n
+end
+
+local height_delta = clamp_int(tern.kv.get(KV_HEIGHT), -900, 1200)
+local width_delta = clamp_int(tern.kv.get(KV_WIDTH), -120, 320)
+local custom_titles: { [string]: string } = {}
+do
+	local raw = tern.kv.get(KV_TITLES)
+	if type(raw) == "table" then
+		for k, v in pairs(raw) do
+			local title = one_line(v, 64)
+			if title ~= "" then
+				custom_titles[tostring(k)] = title
+			end
+		end
+	end
+end
+local editing_pane: number? = nil
+local edit_draft = ""
+local display_names: { [number]: string } = {}
+local drag: any = nil
+
+local function size_css(): string
+	local rules: { string } = {}
+	if height_delta ~= 0 then
+		local expr = if height_delta > 0
+			then string.format("calc(30vh + %dpx)", height_delta)
+			else string.format("calc(30vh - %dpx)", -height_delta)
+		rules[#rules + 1] = ":root { --ap-h: " .. expr .. "; }"
+	end
+	if width_delta ~= 0 then
+		local panel = if width_delta > 0
+			then string.format("calc(400px + %dpx)", width_delta)
+			else string.format("calc(400px - %dpx)", -width_delta)
+		local dock = if width_delta > 0
+			then string.format("calc(420px + %dpx)", width_delta)
+			else string.format("calc(420px - %dpx)", -width_delta)
+		rules[#rules + 1] = ":root { --tern-dock-panel: " .. panel .. "; --tern-dock-w: " .. dock .. "; }"
+	end
+	return table.concat(rules, "\n")
+end
+
+local function apply_size_css()
+	pcall(tern.css, "size", size_css())
+end
+apply_size_css()
 
 local function toast(cx, level: string, text: string, sub: string?)
 	pcall(function()
@@ -185,7 +245,15 @@ local function build_model(cx): any
 					local label, tone = status_of(state, unread_result)
 					local task = tasks[pane] or ""
 					local title = pane_title(cx, pane)
-					local name = if task ~= "" then task elseif title ~= "" then title else tostring(a.command or "omp")
+					local alias = custom_titles[tostring(pane)] or ""
+					local name = if alias ~= ""
+						then alias
+						elseif task ~= ""
+						then task
+						elseif title ~= ""
+						then title
+						else tostring(a.command or "omp")
+					display_names[pane] = name
 					local preview = one_line(a.last_message, 200)
 					local has_preview = preview ~= ""
 					if not has_preview then
@@ -252,6 +320,15 @@ local function build_model(cx): any
 			tasks[pane] = nil
 		end
 	end
+	for pane in pairs(display_names) do
+		if not seen[pane] then
+			display_names[pane] = nil
+		end
+	end
+	if editing_pane ~= nil and not seen[editing_pane] then
+		editing_pane = nil
+		edit_draft = ""
+	end
 
 	local project = basename(cwd)
 	if project == "" then
@@ -274,6 +351,8 @@ local function build_model(cx): any
 		new_draft = new_draft,
 		can_start = trim(new_draft) ~= "",
 		field_epoch = field_epoch,
+		editing = editing_pane or 0,
+		edit_value = edit_draft,
 	}
 end
 
@@ -288,6 +367,8 @@ local function signature(model: any): string
 		tostring(model.overall or ""),
 		if model.can_start then "1" else "0",
 		tostring(model.new_draft or ""),
+		tostring(model.editing or 0),
+		tostring(model.edit_value or ""),
 	}
 	for _, a in ipairs(model.agents or {}) do
 		parts[#parts + 1] = table.concat({
@@ -415,6 +496,94 @@ local function open_agent(cx: any, pane: number)
 	refresh(cx)
 end
 
+local function save_titles()
+	local out: { [string]: string } = {}
+	for k, v in pairs(custom_titles) do
+		if type(v) == "string" and v ~= "" then
+			out[tostring(k)] = v
+		end
+	end
+	pcall(tern.kv.set, KV_TITLES, out)
+end
+
+local function commit_title(cx: any, pane: number, value: any)
+	local clean = one_line(if type(value) == "string" then value else edit_draft, 64)
+	local key = tostring(pane)
+	if clean == "" then
+		custom_titles[key] = nil
+	else
+		custom_titles[key] = clean
+	end
+	save_titles()
+	editing_pane = nil
+	edit_draft = ""
+	refresh(cx, true)
+end
+
+local function start_editing(cx: any, pane: number)
+	editing_pane = pane
+	edit_draft = custom_titles[tostring(pane)] or display_names[pane] or ""
+	refresh(cx, true)
+end
+
+local function cancel_editing(_cx: any)
+	-- Escape is claimed by the edit field's shortcut; hide the field after the
+	-- shortcut handler returns so its focus hand-back stays clean.
+	editing_pane = nil
+	edit_draft = ""
+	tern.timer(0, function(cx: any)
+		refresh(cx, true)
+	end)
+end
+
+local function parse_xy(value: any): (number?, number?, string)
+	if type(value) ~= "string" then
+		return nil, nil, ""
+	end
+	local x, y, pid = string.match(value, "^([%-%d%.]+),([%-%d%.]+),(.*)$")
+	return tonumber(x), tonumber(y), tostring(pid or "")
+end
+
+local function same_pointer(a: any, b: any): boolean
+	if a == nil or b == nil then
+		return true
+	end
+	return tostring(a) == tostring(b)
+end
+
+local function begin_drag(kind: string, x: any, y: any, pointer: string)
+	if kind == "height" then
+		drag = { kind = "height", start_y = tonumber(y) or 0, base = height_delta, pointer = pointer }
+	else
+		drag = { kind = "width", start_x = tonumber(x) or 0, base = width_delta, pointer = pointer }
+	end
+end
+
+local function move_drag(x: number?, y: number?)
+	if drag == nil then
+		return
+	end
+	if drag.kind == "height" then
+		if y == nil then
+			return
+		end
+		local next_delta = clamp_int(drag.base + (y - drag.start_y), -900, 1200)
+		if next_delta ~= height_delta then
+			height_delta = next_delta
+			apply_size_css()
+		end
+	elseif drag.kind == "width" then
+		if x == nil then
+			return
+		end
+		local next_delta = clamp_int(drag.base + (x - drag.start_x), -120, 320)
+		if next_delta ~= width_delta then
+			width_delta = next_delta
+			apply_size_css()
+		end
+	end
+end
+
 on_event = function(ev: any, cx: any)
 	if type(ev) ~= "table" then
 		return
@@ -422,9 +591,12 @@ on_event = function(ev: any, cx: any)
 	local key = tostring(ev.key or "")
 	local kind = tostring(ev.ev or "")
 	local value = ev.value
+	local edit_input_pane = tonumber(string.match(key, "^a(%d+)%-edit%-input$"))
 	if kind == "input" then
 		if key == "new-input" then
 			new_draft = tostring(value or "")
+		elseif edit_input_pane ~= nil and editing_pane == edit_input_pane then
+			edit_draft = tostring(value or "")
 		end
 		return
 	end
@@ -434,6 +606,66 @@ on_event = function(ev: any, cx: any)
 				new_draft = value
 			end
 			start_agent(cx)
+		elseif edit_input_pane ~= nil and editing_pane == edit_input_pane then
+			commit_title(cx, edit_input_pane, value)
+		end
+		return
+	end
+	if kind == "blur" then
+		if edit_input_pane ~= nil and editing_pane == edit_input_pane then
+			commit_title(cx, edit_input_pane, edit_draft)
+		end
+		return
+	end
+	if kind == "shortcut" then
+		if tostring(value or "") == "cancel_edit" then
+			cancel_editing(cx)
+		end
+		return
+	end
+	if kind == "pointerdown" then
+		local x, y, pid = parse_xy(value)
+		if key == "grip" then
+			begin_drag("height", x, y, pid)
+		elseif key == "wgrip" then
+			begin_drag("width", x, y, pid)
+		end
+		return
+	end
+	if kind == "pointermove" or kind == "pointerup" or kind == "pointercancel" then
+		if drag ~= nil then
+			local x, y, pid = parse_xy(value)
+			if same_pointer(drag.pointer, pid) then
+				if kind ~= "pointercancel" then
+					move_drag(x, y)
+				end
+				if kind == "pointerup" or kind == "pointercancel" then
+					if drag.kind == "height" then
+						tern.kv.set(KV_HEIGHT, height_delta)
+					else
+						tern.kv.set(KV_WIDTH, width_delta)
+					end
+					drag = nil
+				end
+			end
+		end
+		return
+	end
+	if kind == "dblclick" then
+		if key == "grip" then
+			height_delta = 0
+			tern.kv.set(KV_HEIGHT, 0)
+			apply_size_css()
+			return
+		elseif key == "wgrip" then
+			width_delta = 0
+			tern.kv.set(KV_WIDTH, 0)
+			apply_size_css()
+			return
+		end
+		local name_pane = tonumber(string.match(key, "^a(%d+)%-name$"))
+		if name_pane ~= nil then
+			start_editing(cx, name_pane)
 		end
 		return
 	end
@@ -469,6 +701,10 @@ on_event = function(ev: any, cx: any)
 	local pane_str, act = string.match(key, "^a(%d+)%-(%a+)$")
 	local pane = tonumber(pane_str)
 	if pane ~= nil then
+		if act == "edit" then
+			start_editing(cx, pane)
+			return
+		end
 		if act == "interrupt" then
 			pcall(function()
 				cx.agents:interrupt(pane)
@@ -553,7 +789,21 @@ end)
 tern.on("pane_created", function(_ev, cx)
 	guarded(cx)
 end)
-tern.on("pane_closed", function(_ev, cx)
+tern.on("pane_closed", function(ev, cx)
+	if type(ev) == "table" then
+		local pane = tonumber(ev.pane)
+		if pane ~= nil then
+			local key = tostring(pane)
+			if custom_titles[key] ~= nil then
+				custom_titles[key] = nil
+				save_titles()
+			end
+			if editing_pane == pane then
+				editing_pane = nil
+				edit_draft = ""
+			end
+		end
+	end
 	guarded(cx)
 end)
 tern.on("tab_created", function(_ev, cx)
@@ -576,6 +826,8 @@ mount_now({
 	new_draft = new_draft,
 	can_start = false,
 	field_epoch = field_epoch,
+	editing = 0,
+	edit_value = "",
 })
 
 tern.timer(0, tick)

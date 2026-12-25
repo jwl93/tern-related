@@ -1,8 +1,8 @@
 schema = 1
 id = "omp-thinking"
 name = "OMP Thinking"
-version = "0.1.1"
-description = "左侧停靠栏「思考」面板：实时显示聚焦 omp 会话当前轮次的思考过程（流式），聊天流里隐藏思考块。"
+version = "0.2.0"
+description = "左侧停靠栏「思考」面板：实时显示聚焦 omp 会话当前轮次的思考过程（流式），底部拖拽调整高度，聊天流里隐藏思考块。"
 icon = "sparkle"
 window = "window.luau"
 

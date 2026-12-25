@@ -12,6 +12,33 @@ local TRANSCRIPT_LAST = 80
 local mounted = false
 local last_sig = ""
 local collapsed = tern.kv.get("collapsed") == true
+local KV_HEIGHT = "height"
+local function clamp_delta(v: any): number
+	local n = tonumber(v)
+	if n == nil or n ~= n then
+		return 0
+	end
+	n = math.floor(n + 0.5)
+	if n < -1200 then
+		return -1200
+	end
+	if n > 0 then
+		return 0
+	end
+	return n
+end
+local cmd_delta = clamp_delta(tern.kv.get(KV_HEIGHT))
+local drag: any = nil
+local function size_css(): string
+	if cmd_delta == 0 then
+		return ""
+	end
+	return string.format(":root { --cmd-delta: %dpx; }", cmd_delta)
+end
+local function apply_size_css()
+	pcall(tern.css, "size", size_css())
+end
+apply_size_css()
 local on_event: any
 local guarded_update: any = nil
 local todo_cache: any = nil
@@ -21,8 +48,6 @@ local todo_seq = 0
 -- Share the left dock column with the multi-agent panel: the main border
 -- shifts the stage (Files pane included) right so the dock never covers it.
 pcall(tern.css, "dock", [[
-:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; --tern-files-w: 240px; }
-@media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
 html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
 html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
@@ -43,18 +68,6 @@ html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on > .ft-grip {
 html:has(nav.ft.on) footer#widgetbar {
 	margin-left: 0 !important;
 	margin-right: var(--tern-files-w, 240px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 48px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 124px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
-	top: calc(var(--tn-bar, 38px) + 10px) !important;
-}
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.hidden) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
-	max-height: calc(100vh - var(--tn-bar, 38px) - 76px) !important;
 }
 ]])
 
@@ -448,13 +461,49 @@ guarded_update = function(cx)
 end
 
 on_event = function(ev, cx)
-	if type(ev) ~= "table" or ev.ev ~= "click" then
+	if type(ev) ~= "table" then
 		return
 	end
-	if tostring(ev.key or "") == "head" then
+	local kind = tostring(ev.ev or "")
+	local key = tostring(ev.key or "")
+	if kind == "click" and key == "head" then
 		collapsed = not collapsed
 		tern.kv.set("collapsed", collapsed)
 		guarded_update(cx)
+		return
+	end
+	if key == "grip" and kind == "dblclick" then
+		cmd_delta = 0
+		tern.kv.set(KV_HEIGHT, 0)
+		apply_size_css()
+		return
+	end
+	if key == "grip" and kind == "pointerdown" then
+		drag = {
+			start_y = tonumber(ev.clientY) or 0,
+			base = cmd_delta,
+			pointer = tostring(ev.pointerId or ""),
+		}
+		return
+	end
+	if drag ~= nil and (kind == "pointermove" or kind == "pointerup" or kind == "pointercancel") then
+		local pid = tostring(ev.pointerId or "")
+		if drag.pointer == "" or pid == "" or drag.pointer == pid then
+			if kind ~= "pointercancel" then
+				local y = tonumber(ev.clientY)
+				if y ~= nil then
+					local next_delta = clamp_delta(drag.base + (y - drag.start_y))
+					if next_delta ~= cmd_delta then
+						cmd_delta = next_delta
+						apply_size_css()
+					end
+				end
+			end
+			if kind == "pointerup" or kind == "pointercancel" then
+				tern.kv.set(KV_HEIGHT, cmd_delta)
+				drag = nil
+			end
+		end
 	end
 end
 

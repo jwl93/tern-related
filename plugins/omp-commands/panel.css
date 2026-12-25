@@ -1,9 +1,25 @@
 /* Command HUD docked directly below the multi-agent panel in the left-hand
    column. Tern scopes entry styles to
    .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
+
+/* Shared left-dock geometry. Dynamic sizes are written by each plugin's
+   tern.css("size", ...) sheet as final variables so all three panels line up. */
+:root {
+	--tern-dock-w: 420px;
+	--tern-dock-panel: 400px;
+	--tern-files-w: 240px;
+	--tern-dock-gap: 8px;
+	--tern-dock-bottom: 56px;
+	--ap-h: 30vh;
+	--ap-c: 38px;
+	--thk-h: clamp(140px, 26vh, 360px);
+	--thk-c: 38px;
+	--cmd-delta: 0px;
+}
+
 :scope {
 	position: fixed;
-	top: calc(30vh + var(--tn-bar, 38px) + 20px);
+	top: calc(var(--tn-bar, 38px) + 10px);
 	right: auto;
 	bottom: auto;
 	left: 12px;
@@ -13,11 +29,15 @@
 }
 
 .hud {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
 	width: 100%;
-	max-height: calc(70vh - var(--tn-bar, 38px) - 76px);
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--tern-dock-bottom, 56px));
+	min-height: 64px;
+	box-sizing: border-box;
 	padding: 8px 10px;
 	border-radius: 10px;
 	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
@@ -32,17 +52,114 @@
 	user-select: none;
 }
 
+/* Shift the dock down by whichever of the two upper panels are visible,
+   and take the remaining column height. Combo selectors keep the expressions
+   in normal properties, which Tern recalculates when the size vars change. */
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + var(--ap-c, 38px) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + var(--thk-h, clamp(140px, 26vh, 360px)) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + var(--thk-c, 38px) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) + var(--tern-dock-gap, 8px) + var(--thk-h, clamp(140px, 26vh, 360px)) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) + var(--tern-dock-gap, 8px) + var(--thk-c, 38px) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden):not(.collapsed)):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) - var(--tern-dock-gap, 8px) - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + var(--ap-c, 38px) + var(--tern-dock-gap, 8px) + var(--thk-h, clamp(140px, 26vh, 360px)) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden):not(.collapsed)) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--thk-h, clamp(140px, 26vh, 360px)) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 10px + var(--ap-c, 38px) + var(--tern-dock-gap, 8px) + var(--thk-c, 38px) + var(--tern-dock-gap, 8px));
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden).collapsed):has(.plugin-mount[data-plugin="omp-thinking"] .thk:not(.hidden).collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px) + var(--cmd-delta, 0px));
+	max-height: calc(100vh - var(--tn-bar, 38px) - 10px - var(--ap-c, 38px) - var(--tern-dock-gap, 8px) - var(--thk-c, 38px) - var(--tern-dock-gap, 8px) - var(--tern-dock-bottom, 56px));
+}
+
 .hud.hidden {
 	display: none;
 }
 
 .hud.collapsed {
+	height: auto;
+	min-height: 0;
 	padding-bottom: 7px;
 }
 
 .hud.collapsed .hud-rows,
 .hud.collapsed .hud-todo {
 	display: none;
+}
+
+.hud.collapsed .hud-grip {
+	display: none;
+}
+
+.hud-grip {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 8px;
+	z-index: 4;
+	cursor: ns-resize;
+	pointer-events: auto;
+	background: linear-gradient(var(--l2, rgba(255, 255, 255, 0.18)), var(--l2, rgba(255, 255, 255, 0.18))) center calc(100% - 2px) / 34px 2px no-repeat;
+}
+
+.hud-grip:hover {
+	background: linear-gradient(var(--accent, #6ea8fe), var(--accent, #6ea8fe)) center calc(100% - 2px) / 34px 2px no-repeat;
 }
 
 .hud-head {
