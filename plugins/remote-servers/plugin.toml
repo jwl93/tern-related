@@ -1,7 +1,7 @@
 schema = 1
 id = "remote-servers"
 name = "Remote Servers"
-version = "0.6.2"
+version = "0.6.3"
 description = "Manage remote servers with SSH connections, health checks, diagnostics, and one native omp pane bound to each SSH terminal for direct AI help and terminal control."
 icon = "server"
 host = "host.luau"
