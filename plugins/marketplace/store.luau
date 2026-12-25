@@ -7,12 +7,22 @@ local catalog = require("./catalog")
 local M = {}
 
 -- raw.githubusercontent.com is blocked or flaky on some networks (notably
--- mainland China); jsDelivr serves the same branch and is reachable directly.
-local CATALOG_URLS = {
-	"https://cdn.jsdelivr.net/gh/theblazehen/awesome-tern@main/list.yml",
-	"https://raw.githubusercontent.com/theblazehen/awesome-tern/main/list.yml",
+-- mainland China), while jsDelivr's branch cache can lag behind main for
+-- hours. Prefer the GitHub contents API in raw mode (fresh, no branch cache),
+-- then raw.githubusercontent.com, and fall back to jsDelivr when unreachable.
+local CATALOG_SOURCES = {
+	{
+		url = "https://api.github.com/repos/theblazehen/awesome-tern/contents/list.yml",
+		headers = { Accept = "application/vnd.github.raw" },
+	},
+	{
+		url = "https://raw.githubusercontent.com/theblazehen/awesome-tern/main/list.yml",
+	},
+	{
+		url = "https://cdn.jsdelivr.net/gh/theblazehen/awesome-tern@main/list.yml",
+	},
 }
-local CATALOG_URL = CATALOG_URLS[1]
+local CATALOG_URL = CATALOG_SOURCES[1].url
 local CATALOG_TTL = 6 * 3600
 local CATALOG_TIMEOUT_MS = 20000
 local INSTALLED_TIMEOUT_MS = 20000
@@ -293,15 +303,19 @@ function M.load_cache()
 end
 
 local function fetch_catalog(index: number, last_error: string?)
-	local url = CATALOG_URLS[index]
-	if url == nil then
+	local source = CATALOG_SOURCES[index]
+	if source == nil then
 		catalog_state.loading = false
 		catalog_state.error = last_error or "无响应"
 		save_summary()
 		M.notify()
 		return
 	end
-	local ok, err = pcall(tern.fetch, url, { timeout_ms = CATALOG_TIMEOUT_MS }, function(res)
+	local opts = { timeout_ms = CATALOG_TIMEOUT_MS }
+	if source.headers ~= nil then
+		opts.headers = source.headers
+	end
+	local ok, err = pcall(tern.fetch, source.url, opts, function(res)
 		if not res or res.error ~= nil or res.status ~= 200 then
 			local reason = if res and res.error ~= nil then tostring(res.error)
 				elseif res then "HTTP " .. tostring(res.status)

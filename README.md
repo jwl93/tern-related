@@ -135,7 +135,7 @@ python3 scripts/merge_settings.py config/settings.patch.json "$CONFIG_DIR/settin
 
 `doctor.sh` 对必需项失败返回非零；DeepSeek API key、omp 或 omp 配置缺失只作为 warning 提示，找到 omp 后会校验 `config/omp.patch` 的每个键与 `TITLE_SYSTEM.md`。
 
-Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`；插件内部已适配 `USERPROFILE`/`APPDATA` 路径与 PowerShell/cmd 的 SSH 参数引用。插件市场目录优先从 jsDelivr 拉取，失败时回退 `raw.githubusercontent.com`，适配 GitHub raw 直连不稳定的网络。
+Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`；插件内部已适配 `USERPROFILE`/`APPDATA` 路径与 PowerShell/cmd 的 SSH 参数引用。插件市场目录优先从 GitHub contents API（raw）拉取以避免 jsDelivr 分支缓存滞后，失败时依次回退 `raw.githubusercontent.com` 和 jsDelivr。
 
 ## 国内开发环境
 

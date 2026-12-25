@@ -15,7 +15,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/marketplace
 A single Tern plugin that turns the Awesome Tern community catalog into an
 in-Tern marketplace:
 
-- fetches and caches `list.yml` from Awesome Tern (raw GitHub, 6 h TTL)
+- fetches and caches `list.yml` from Awesome Tern (GitHub contents API raw, then raw.githubusercontent.com, then jsDelivr fallback; 6 h TTL)
 - searches names, descriptions, categories, and kinds
 - filters by 全部 / 插件 / 已安装 / 应用 / 其他
 - shows installed state, version, load status, and origin of every plugin
