@@ -1,0 +1,15 @@
+schema = 1
+id = "omp-sessions"
+name = "OMP Sessions"
+version = "0.1.0"
+description = "在标签栏左侧添加「历史」入口，列出最近的 omp 会话；点击已关闭的会话会在新标签页用 omp --resume 恢复，已打开的会话直接切换。"
+icon = "history"
+window = "window.luau"
+
+[ui.button]
+entry = "button.luau"
+styles = ["button.css"]
+
+[ui.popover]
+entry = "popover.luau"
+styles = ["popover.css"]
