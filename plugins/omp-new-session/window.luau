@@ -21,6 +21,7 @@ local geom: any = nil
 local last_geom_try = -1e9
 local last_visible: boolean? = nil
 local last_enabled: boolean? = nil
+local sending = false
 
 -- Reserve room in the focused omp composer bar for the new button, so the
 -- send/stop button shifts left instead of being covered.
@@ -162,7 +163,10 @@ local function push_ui(visible: boolean, enabled: boolean)
 	end
 	local ok = pcall(tern.ui.update, MOUNT_ID, model)
 	if not ok then
+		-- Remount on the next state change instead of staying hidden.
 		mounted = false
+		last_visible = nil
+		last_enabled = nil
 	end
 end
 
@@ -273,20 +277,34 @@ local function refresh(cx: any)
 end
 
 local function clear_draft(cx: any, pane: number, draft: string)
-	-- Ctrl-U in omp's composer clears the draft; repeat per line for multi-line
-	-- drafts, then once more for safety on an empty composer (a no-op).
+	-- Clear the whole draft regardless of where the caret sits. Walk to the
+	-- last line and its end, then clear bottom-up: Ctrl-U deletes to the start
+	-- of the line, Backspace joins the empty line with the one above. In omp's
+	-- prompt keymap Ctrl-E is end of line, Ctrl-U is delete to start of line.
 	local lines = 1
 	for _ in string.gmatch(draft, "\n") do
 		lines = lines + 1
 	end
-	for _ = 1, lines + 1 do
-		pcall(function()
-			cx:run(pane, "\021")
-		end)
+	local keys = {}
+	for _ = 1, lines - 1 do
+		keys[#keys + 1] = "\027[B" -- Down: walk to the last line
 	end
+	keys[#keys + 1] = "\005" -- Ctrl-E: end of line
+	for i = 1, lines do
+		keys[#keys + 1] = "\021" -- Ctrl-U: delete to start of line
+		if i < lines then
+			keys[#keys + 1] = "\127" -- Backspace: join with the line above
+		end
+	end
+	pcall(function()
+		cx:run(pane, table.concat(keys))
+	end)
 end
 
 local function send_in_new_session(cx: any)
+	if sending then
+		return
+	end
 	local state = composer_state(cx)
 	if state == nil then
 		return
@@ -312,15 +330,18 @@ local function send_in_new_session(cx: any)
 		toast(cx, "error", "无法在新会话发送", "当前标签没有可用的工作目录")
 		return
 	end
+	sending = true
 	local ok, new_pane = pcall(function()
 		return cx.agents:start({ prompt = prompt, cwd = cwd, how = "tab" })
 	end)
 	if not ok then
+		sending = false
 		toast(cx, "error", "在新会话发送失败", one_line(tostring(new_pane)))
 		return
 	end
 	clear_draft(cx, state.pane, state.text)
-	tern.timer(80, function(cx2)
+	tern.timer(300, function(cx2)
+		sending = false
 		refresh(cx2)
 	end)
 end
