@@ -1,5 +1,5 @@
 --!nonstrict
--- Right-docked HUD with the latest commands of the focused omp session.
+-- Left-docked HUD with the latest commands of the focused omp session.
 -- The window half reads the focused agent's transcript through `cx.agents`
 -- and feeds a small model to the `panel` UI entry; it runs in every window.
 
@@ -13,13 +13,20 @@ local last_sig = ""
 local collapsed = tern.kv.get("collapsed") == true
 local on_event: any
 
--- Share the right-hand dock column with the multi-agent panel: the HUD sits
--- at its bottom and the stage gives up the column while the HUD is shown.
+-- Share the left dock column with the multi-agent panel: the main border
+-- shifts the stage (Files pane included) right so the dock never covers it.
 pcall(tern.css, "dock", [[
-:root { --tern-dock-w: 412px; }
-@media (max-width: 1500px) { :root { --tern-dock-w: 332px; } }
-html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel > .tn-stage {
-	right: var(--tern-dock-w) !important;
+:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; }
+@media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
+main#panel {
+	border-left: var(--tern-dock-w) solid transparent !important;
+	box-sizing: border-box !important;
+}
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	top: calc(var(--tn-bar, 38px) + 48px) !important;
+}
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel.collapsed) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] .hud {
+	max-height: calc(100vh - var(--tn-bar, 38px) - 124px) !important;
 }
 ]])
 

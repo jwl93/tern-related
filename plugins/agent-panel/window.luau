@@ -1,5 +1,5 @@
 --!nonstrict
--- Window half: a right-dock panel of the agents working in the focused tab.
+-- Window half: a left-dock panel of the agents working in the focused tab.
 -- One tab is one project; a project may run several agents side by side.
 -- The window half reads `cx.agents` and `cx.session`, feeds the panel bundle,
 -- and handles its clicks and field submits.
@@ -16,14 +16,15 @@ local finished: { [number]: string } = {}
 local tasks: { [number]: string } = {}
 local field_epoch = 0
 
--- Dock column outside the session stage: the panel sits at its top and the
--- command HUD at its bottom, while the stage gives up the column and Tern
--- lays its splits out in the remaining width.
+-- Left dock column outside the session stage: the panel sits at its top and
+-- the command HUD directly below it. The main border shifts the whole stage
+-- (Files pane included) right, so Tern lays its splits out beside the dock.
 pcall(tern.css, "dock", [[
-:root { --tern-dock-w: 412px; }
-@media (max-width: 1500px) { :root { --tern-dock-w: 332px; } }
-main#panel > .tn-stage {
-	right: var(--tern-dock-w) !important;
+:root { --tern-dock-w: 420px; --tern-dock-panel: 400px; }
+@media (max-width: 1500px) { :root { --tern-dock-w: 340px; --tern-dock-panel: 320px; } }
+main#panel {
+	border-left: var(--tern-dock-w) solid transparent !important;
+	box-sizing: border-box !important;
 }
 ]])
 
