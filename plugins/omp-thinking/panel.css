@@ -1,0 +1,152 @@
+/* Thinking HUD docked in the left-hand column above the omp commands panel.
+   Tern scopes entry styles to
+   .plugin-mount[data-plugin="omp-thinking"][data-ui="panel"]. */
+:scope {
+	position: fixed;
+	top: calc(30vh + var(--tn-bar, 38px) + 20px);
+	right: auto;
+	bottom: auto;
+	left: 12px;
+	width: var(--tern-dock-panel, 400px);
+	max-width: calc(100vw - 24px);
+	zoom: var(--tn-zoom, 1);
+}
+
+.thk {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	height: var(--thk-h, 26vh);
+	box-sizing: border-box;
+	padding: 8px 10px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
+	box-shadow:
+		0 0 0 1px var(--l2, rgba(255, 255, 255, 0.1)),
+		0 8px 24px -10px var(--shade, rgba(0, 0, 0, 0.6));
+	backdrop-filter: blur(12px);
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--t2, #b8bcc4);
+	pointer-events: -stencil-wheel;
+	user-select: none;
+}
+
+.thk.hidden {
+	display: none;
+}
+
+.thk.collapsed {
+	height: var(--thk-c, 38px);
+	padding-bottom: 7px;
+}
+
+.thk.collapsed .thk-body {
+	display: none;
+}
+
+.thk-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	min-width: 0;
+	margin: -3px 0;
+	padding: 3px 0;
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+.thk-toggle {
+	flex: none;
+	width: 12px;
+	text-align: center;
+	font-size: 10px;
+	color: var(--t4, #7a808a);
+}
+
+.thk-head:hover .thk-title,
+.thk-head:hover .thk-toggle {
+	color: var(--t1, #e7e9ec);
+}
+
+.thk-title {
+	flex: none;
+	font-weight: 600;
+	color: var(--t1, #e7e9ec);
+	letter-spacing: 0.02em;
+}
+
+.thk-state {
+	margin-left: auto;
+	flex: none;
+	font-size: 11px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.thk-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	pointer-events: auto;
+	user-select: text;
+}
+
+.thk-step {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: none;
+	min-width: 0;
+}
+
+.thk-step.hidden {
+	display: none;
+}
+
+.thk-step-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 10.5px;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+}
+
+.thk-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--t4, #7a808a);
+}
+
+.thk-step.live .thk-step-head {
+	color: var(--accent, #6ea8fe);
+}
+
+.thk-step.live .thk-dot {
+	background: var(--accent, #6ea8fe);
+	box-shadow: 0 0 6px var(--accent, #6ea8fe);
+}
+
+.thk-step-text {
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--t2, #b8bcc4);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.thk-step.live .thk-step-text {
+	color: var(--t1, #e7e9ec);
+}
