@@ -161,21 +161,6 @@
 	display: none;
 }
 
-.ap-wgrip {
-	position: absolute;
-	top: 0;
-	right: 0;
-	bottom: 0;
-	width: 6px;
-	z-index: 5;
-	cursor: ew-resize;
-	pointer-events: auto;
-}
-
-.ap-wgrip:hover {
-	background: color-mix(in srgb, var(--accent, #6ea8fe) 28%, transparent);
-}
-
 .ap-body {
 	flex: 1 1 auto;
 	display: flex;

@@ -59,7 +59,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
 | `plugins/wechat-bridge/` | 微信 ClawBot 桥接小组件：显示绑定关系、桥接进程状态、当前 Tern 面板与 omp 会话 |
-| `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭，双击标题或点 `✎` 可重命名智能体；底部握柄拖拽调整高度、右缘握柄拖拽调整停靠列宽度（双击恢复默认）；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧并可拖左缘握柄调整宽度（默认 240px，双击恢复），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
+| `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭，双击标题或点 `✎` 可重命名智能体；底部握柄拖拽调整高度、左侧栏与聊天区的纵向边界握柄拖拽调整停靠列和聊天区宽度（双击恢复默认）；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧并可拖左缘握柄调整宽度（默认 240px，双击恢复），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |

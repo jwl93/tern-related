@@ -44,6 +44,26 @@ html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on {
 html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on > .ft-grip {
 	display: none !important;
 }
+.plugin-mount[data-plugin="agent-panel"] .ap-wgrip {
+	display: none;
+	position: fixed;
+	top: calc(var(--tn-bar, 38px) + 4px);
+	bottom: calc(var(--tern-dock-bottom, 56px) - 4px);
+	left: calc(var(--tern-dock-w, 420px) - 5px);
+	width: 10px;
+	z-index: 60;
+	cursor: ew-resize;
+	pointer-events: auto;
+	touch-action: none;
+	border-radius: 5px;
+	background: linear-gradient(to right, transparent 4px, var(--l1, rgba(255, 255, 255, 0.10)) 4px 6px, transparent 6px) no-repeat;
+}
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) .plugin-mount[data-plugin="agent-panel"] .ap-wgrip {
+	display: block;
+}
+.plugin-mount[data-plugin="agent-panel"] .ap-wgrip:hover {
+	background: color-mix(in srgb, var(--accent, #6ea8fe) 35%, transparent);
+}
 .plugin-mount[data-plugin="agent-panel"] .ap-fgrip {
 	display: none;
 	position: fixed;

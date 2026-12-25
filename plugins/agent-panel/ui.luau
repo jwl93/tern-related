@@ -60,9 +60,9 @@ local function build(ui)
 		ui.bind("grip", name)
 	end
 
-	ui.el("wgrip", "root", "div")
+	ui.el("wgrip", "", "div")
 	ui.classes("wgrip", "ap-wgrip")
-	ui.attr("wgrip", "title", "拖动调整宽度，双击恢复默认")
+	ui.attr("wgrip", "title", "拖动调整左侧栏与聊天区宽度，双击恢复默认")
 	for _, name in ipairs({ "pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick" }) do
 		ui.bind("wgrip", name)
 	end
