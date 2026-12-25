@@ -5,13 +5,18 @@
 
 local MOUNT_ID = "hud"
 local MAX_ROWS = 10
+local MAX_TODO_ROWS = 24
 local POLL_MS = 500
-local TRANSCRIPT_LAST = 60
+local TRANSCRIPT_LAST = 80
 
 local mounted = false
 local last_sig = ""
 local collapsed = tern.kv.get("collapsed") == true
 local on_event: any
+local guarded_update: any = nil
+local todo_cache: any = nil
+local todo_pending: any = nil
+local todo_seq = 0
 
 -- Share the left dock column with the multi-agent panel: the main border
 -- shifts the stage (Files pane included) right so the dock never covers it.
@@ -92,6 +97,164 @@ local function fmt_at(ms: any, now: number): string
 	return os.date("%m-%d %H:%M", secs)
 end
 
+local function python_bin(): string
+	local env = tern.getenv("PYTHON_BIN")
+	if type(env) == "string" and env ~= "" then
+		return env
+	end
+	if tern.runtime and tostring(tern.runtime.os or "") == "windows" then
+		return "python"
+	end
+	if tern.fs.exists("/usr/bin/python3") then
+		return "/usr/bin/python3"
+	end
+	return "python3"
+end
+
+local function plugin_dir(): string
+	if tern.plugin and type(tern.plugin.dir) == "string" then
+		return tern.plugin.dir
+	end
+	return "."
+end
+
+local TODO_STATUS = {
+	in_progress = "active",
+	active = "active",
+	completed = "done",
+	done = "done",
+	abandoned = "dropped",
+	dropped = "dropped",
+	blocked = "blocked",
+	pending = "pending",
+}
+
+local function request_todo(cx: any, session: string, sig: string)
+	if session == "" then
+		return
+	end
+	if todo_pending ~= nil and todo_pending.path == session and todo_pending.sig == sig then
+		return
+	end
+	todo_seq = todo_seq + 1
+	local seq = todo_seq
+	todo_pending = { path = session, sig = sig, seq = seq }
+	local ok = pcall(tern.process.run, { python_bin(), plugin_dir() .. "/todo_timeline.py", session }, {
+		timeout_ms = 4000,
+	}, function(result, rcx)
+		if todo_pending ~= nil and todo_pending.seq == seq then
+			todo_pending = nil
+		end
+		if type(result) ~= "table" or result.status ~= 0 then
+			return
+		end
+		local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
+		if not okd or type(data) ~= "table" then
+			return
+		end
+		local snaps = {}
+		for _, snap in ipairs(data) do
+			if type(snap) == "table" and tonumber(snap.at) ~= nil and type(snap.phases) == "table" then
+				snaps[#snaps + 1] = snap
+			end
+		end
+		todo_cache = { path = session, sig = sig, snaps = snaps }
+		if rcx ~= nil and guarded_update ~= nil then
+			guarded_update(rcx)
+		end
+	end)
+	if not ok and todo_pending ~= nil and todo_pending.seq == seq then
+		todo_pending = nil
+	end
+end
+
+-- The active todo phase/item when a command started, from the latest todo
+-- snapshot at or before its start time.
+local function task_for(snaps: any, at_ms: any): (string, string)
+	local at = tonumber(at_ms)
+	if type(snaps) ~= "table" or at == nil then
+		return "", ""
+	end
+	local snap = nil
+	for _, item in ipairs(snaps) do
+		local t = tonumber(item.at)
+		if t ~= nil and t <= at then
+			snap = item
+		elseif t ~= nil and t > at then
+			break
+		end
+	end
+	if snap == nil then
+		return "", ""
+	end
+	for _, phase in ipairs(snap.phases or {}) do
+		local pname = trim_command(tostring(phase.name or ""))
+		for _, task in ipairs(phase.tasks or {}) do
+			local status = tostring(task.status or "")
+			if status == "in_progress" or status == "active" then
+				local text = one_line(tostring(task.content or ""))
+				if text == "" then
+					return "", ""
+				end
+				local label = if pname ~= "" then pname .. " · " .. text else text
+				local tip = if pname ~= "" then "阶段：" .. pname .. " · 任务：" .. text else "任务：" .. text
+				return label, tip
+			end
+		end
+	end
+	return "", ""
+end
+
+local function build_todo(snaps: any): (any, number, number)
+	if type(snaps) ~= "table" or #snaps == 0 then
+		return nil, 0, 0
+	end
+	local snap = snaps[#snaps]
+	local rows = {}
+	local done, total = 0, 0
+	for _, phase in ipairs(snap.phases or {}) do
+		local name = trim_command(tostring(phase.name or ""))
+		local tasks = if type(phase.tasks) == "table" then phase.tasks else {}
+		local p_done = 0
+		for _, task in ipairs(tasks) do
+			local st = TODO_STATUS[tostring(task.status or "pending")] or "pending"
+			if st == "done" or st == "dropped" then
+				p_done = p_done + 1
+				done = done + 1
+			end
+			total = total + 1
+		end
+		if name ~= "" or #tasks > 0 then
+			rows[#rows + 1] = {
+				kind = "phase",
+				text = if name ~= "" then name else "任务",
+				prog = tostring(p_done) .. "/" .. tostring(#tasks),
+			}
+			for _, task in ipairs(tasks) do
+				local st = TODO_STATUS[tostring(task.status or "pending")] or "pending"
+				rows[#rows + 1] = {
+					kind = "item",
+					status = st,
+					text = one_line(tostring(task.content or "")),
+				}
+			end
+		end
+	end
+	if #rows == 0 then
+		return nil, 0, 0
+	end
+	if #rows > MAX_TODO_ROWS then
+		local extra = #rows - (MAX_TODO_ROWS - 1)
+		local trimmed = {}
+		for i = 1, MAX_TODO_ROWS - 1 do
+			trimmed[i] = rows[i]
+		end
+		trimmed[MAX_TODO_ROWS] = { kind = "more", text = "… 还有 " .. tostring(extra) .. " 行" }
+		rows = trimmed
+	end
+	return rows, done, total
+end
+
 local function is_command(tool: any): boolean
 	if type(tool) ~= "table" then
 		return false
@@ -141,7 +304,13 @@ local function push(model)
 		tostring(model.total or 0),
 	}
 	for _, row in ipairs(model.rows or {}) do
-		parts[#parts + 1] = (row.tone or "") .. "\t" .. (row.at or "") .. "\t" .. (row.text or "") .. "\t" .. (row.took or "")
+		parts[#parts + 1] = (row.tone or "") .. "\t" .. (row.at or "") .. "\t" .. (row.task or "") .. "\t" .. (row.task_title or "") .. "\t" .. (row.text or "") .. "\t" .. (row.took or "")
+	end
+	if type(model.todo) == "table" then
+		parts[#parts + 1] = "todo:" .. tostring(model.todo.done or 0) .. "/" .. tostring(model.todo.total or 0)
+		for _, trow in ipairs(model.todo.rows or {}) do
+			parts[#parts + 1] = (trow.kind or "") .. "\t" .. (trow.status or "") .. "\t" .. (trow.text or "") .. "\t" .. (trow.prog or "")
+		end
 	end
 	local sig = table.concat(parts, "\n")
 	if sig == last_sig then
@@ -201,37 +370,62 @@ local function build(agent, cx)
 		return cx.agents:transcript(agent.pane, { last = TRANSCRIPT_LAST })
 	end)
 	local commands: { any } = {}
+	local todo_sig = ""
 	if ok and type(messages) == "table" then
+		local todo_seen = 0
 		for _, message in ipairs(messages) do
 			local tools = message.tools
 			if type(tools) == "table" then
 				for _, tool in ipairs(tools) do
 					if is_command(tool) then
 						commands[#commands + 1] = tool
+					elseif type(tool) == "table" and tool.name == "todo" then
+						todo_seen = todo_seen + 1
+						todo_sig = tostring(tool.key or "") .. ":" .. tostring(tool.status or "") .. "#" .. tostring(todo_seen)
 					end
 				end
 			end
 		end
 	end
+	local session = tostring(agent.omp_session_file or "")
+	if session ~= "" then
+		local cached_same = todo_cache ~= nil and todo_cache.path == session
+		if not cached_same or (todo_sig ~= "" and todo_cache.sig ~= todo_sig) then
+			request_todo(cx, session, todo_sig)
+		end
+	end
+	local snaps = if todo_cache ~= nil and todo_cache.path == session then todo_cache.snaps else nil
 	local rows = {}
 	local first = math.max(1, #commands - MAX_ROWS + 1)
 	local now = os.time()
 	for i = #commands, first, -1 do
 		local tool = commands[i]
+		local task, task_title = task_for(snaps, tool.at)
 		rows[#rows + 1] = {
 			text = describe(tool),
 			tone = tone(tool.status),
 			at = fmt_at(tool.at, now),
+			task = task,
+			task_title = task_title,
 			took = fmt_took(if tool.took ~= nil then tool.took else tool.age),
 		}
 	end
-	return {
+	local todo_rows, todo_done, todo_total = build_todo(snaps)
+	local model: any = {
 		visible = true,
 		collapsed = collapsed,
 		state = tostring(agent.state or ""),
 		rows = tern.json.array(rows),
 		total = #commands,
 	}
+	if todo_rows ~= nil then
+		model.todo = {
+			rows = tern.json.array(todo_rows),
+			done = todo_done,
+			total = todo_total,
+		}
+	end
+	return model
 end
 
 local function update(cx)
@@ -243,7 +437,7 @@ local function update(cx)
 	push(build(agent, cx))
 end
 
-local function guarded_update(cx)
+guarded_update = function(cx)
 	if cx == nil then
 		return
 	end

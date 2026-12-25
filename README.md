@@ -28,10 +28,10 @@ cd ~/code/tern-related
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |
-| `plugins/omp-commands/` | 左侧停靠栏面板（可点击标题栏收起）：位于多智能体面板正下方，显示当前 omp 会话最近 10 条执行命令（最新的在最上面）、开始时间与耗时，命令可换行显示完整；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏 |
+| `plugins/omp-commands/` | 左侧停靠栏「执行命令」面板（可点击标题栏收起，位于思考面板下方）：显示当前 omp 会话最近 10 条执行命令（最新在上，带开始时间、耗时与所属任务标签）；若会话有 todo 任务清单，顶部显示各阶段/任务进度（完成、进行中、待办）；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏 |
 | `plugins/omp-new-session/` | 聚焦 omp 输入框时在发送按钮旁显示「新会话」按钮；点击后用 `omp --fork` 分叉当前会话到新的 omp 标签页并发送当前草稿（新会话继承原上下文），清空原草稿，不影响当前会话 |
 | `plugins/omp-sessions/` | 标签栏左侧「↺ 历史」入口：弹窗列出最近的 omp 会话（标题、项目、时间），点击已关闭的会话在新标签页用 `omp --resume` 恢复，已打开的会话直接切换；Esc 或点击外部关闭 |
-| `plugins/omp-thinking/` | 左侧停靠栏「思考」面板（位于多智能体面板下方、omp 命令面板上方，可点击标题栏折叠）：按最新在前倒序显示聚焦 omp 会话本轮最近 4 段思考过程（流式，带开始时间与耗时）；聊天流里隐藏思考块 |
+| `plugins/omp-thinking/` | 左侧停靠栏「思考」面板（位于多智能体面板下方、执行命令面板上方，可点击标题栏折叠）：按最新在前倒序显示聚焦 omp 会话本轮最近 4 段思考过程（流式，带开始时间与耗时）；聊天流里隐藏思考块 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
 | `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧（240px），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
@@ -39,7 +39,7 @@ cd ~/code/tern-related
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
 | `config/TITLE_SYSTEM.md` | omp 会话自动标题的中文规则（全局），项目可用 `<项目>/.omp/TITLE_SYSTEM.md` 覆盖 |
-| `config/AGENTS.md` | 安装为 `~/.omp/agent/AGENTS.md`（omp 用户级上下文指令）：要求内部思考统一用简体中文（技术词/命令/代码保留原文） |
+| `config/AGENTS.md` | 安装为 `~/.omp/agent/AGENTS.md`（omp 用户级上下文指令）：最高优先级要求内部思考统一用简体中文（技术词/命令/代码保留原文） |
 | `scripts/deploy.sh` | 一键部署 |
 | `scripts/doctor.sh` | 检查插件/主题/设置/omp 设置/标题规则/依赖是否就绪 |
 | `scripts/merge_settings.py` | 设置合并（也供 `--check` 校验） |
