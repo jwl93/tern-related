@@ -6,8 +6,9 @@
 -- current conversation is left untouched.
 
 local MOUNT_ID = "button"
-local POLL_MS = 250
-local GEOM_MS = 1000
+local POLL_MS = 500
+local GEOM_RETRY_MS = 2000
+local VIEW_CHECK_MS = 2000
 local BUTTON_W = 64
 local BUTTON_H = 32
 local GAP = 8
@@ -17,8 +18,12 @@ local SELECTOR = 'section.tn-pane.foot.on [data-role="omp.composer.send"], secti
 
 local mounted = false
 local geom_request = false
+local view_request = false
+local last_view_check = -1e9
+local last_viewport: string? = nil
 local current_pane: number? = nil
 local geom: any = nil
+local geom_cache: { [number]: any } = {}
 local last_geom_try = -1e9
 local last_visible: boolean? = nil
 local last_enabled: boolean? = nil
@@ -27,8 +32,9 @@ local sending = false
 -- Reserve room in the focused omp composer bar for the new button, so the
 -- send/stop button shifts left instead of being covered.
 pcall(tern.css, "composer", string.format([[
-section.tn-pane.foot.on .sf-dock .sf-row:has(> [data-role="omp.composer.send"], > [data-role="omp.composer.stop"]) {
-	padding-right: %dpx !important;
+section.tn-pane.foot.on .sf-dock [data-role="omp.composer.send"],
+section.tn-pane.foot.on .sf-dock [data-role="omp.composer.stop"] {
+	margin-right: %dpx !important;
 }
 ]], PAD_RIGHT))
 
@@ -163,7 +169,7 @@ local function composer_state(cx: any): any
 	-- Read only the dock region: on long sessions the full surface can hit
 	-- its node budget before the dock, leaving surf.dock empty.
 	local ok_surf, surf = pcall(function()
-		return cx.session:surface(pane, { root = "dock", nodes = 500, max_chars = 40000 })
+		return cx.session:surface(pane, { root = "dock", nodes = 400, max_chars = 30000 })
 	end)
 	if not ok_surf or type(surf) ~= "table" then
 		return nil
@@ -212,6 +218,7 @@ local function push_ui(visible: boolean, enabled: boolean)
 	end
 end
 
+local last_place_css = ""
 local function set_place(x: number, y: number)
 	local css = string.format([[
 .plugin-mount[data-plugin="omp-new-session"] .ons-btn {
@@ -219,14 +226,46 @@ local function set_place(x: number, y: number)
 	top: %.2fpx !important;
 }
 ]], x, y)
+	if css == last_place_css then
+		return
+	end
+	last_place_css = css
 	pcall(tern.css, "place", css)
 end
 
-local function parse_send_rect(stdout: string): (number?, number?)
+local function viewport_key_from_header(header: any): string?
+	if type(header) ~= "table" or type(header.viewport) ~= "table" then
+		return nil
+	end
+	local w = tonumber(header.viewport.width)
+	local h = tonumber(header.viewport.height)
+	local s = tonumber(header.viewport.deviceScaleFactor) or 1
+	if w == nil or h == nil then
+		return nil
+	end
+	return string.format("%.2f,%.2f,%.2f", w, h, s)
+end
+
+local function viewport_key_from_stats(stdout: string): string?
+	local ok, data = pcall(tern.json.decode, stdout)
+	if not ok or type(data) ~= "table" or type(data.viewport) ~= "table" then
+		return nil
+	end
+	local w = tonumber(data.viewport[1])
+	local h = tonumber(data.viewport[2])
+	local s = tonumber(data.viewport[3]) or 1
+	if w == nil or h == nil then
+		return nil
+	end
+	return string.format("%.2f,%.2f,%.2f", w, h, s)
+end
+
+local function parse_send_rect(stdout: string): (number?, number?, string?)
 	local ok, data = pcall(tern.json.decode, stdout)
 	if not ok or type(data) ~= "table" or type(data.elements) ~= "table" then
-		return nil, nil
+		return nil, nil, nil
 	end
+	local vk = viewport_key_from_header(data.header)
 	local vw, vh = nil, nil
 	if type(data.header) == "table" and type(data.header.viewport) == "table" then
 		vw = tonumber(data.header.viewport.width)
@@ -244,11 +283,11 @@ local function parse_send_rect(stdout: string): (number?, number?)
 				onscreen = x >= 0 and y >= 0 and x + w <= vw and y + h <= vh
 			end
 			if onscreen then
-				return x + w + GAP, y + (h - BUTTON_H) / 2
+				return x + w + GAP, y + (h - BUTTON_H) / 2, vk
 			end
 		end
 	end
-	return nil, nil
+	return nil, nil, vk
 end
 
 local function request_geometry(pane: number, force: boolean?)
@@ -256,7 +295,7 @@ local function request_geometry(pane: number, force: boolean?)
 		return
 	end
 	local now = tern.now()
-	if not force and now - last_geom_try < GEOM_MS then
+	if not force and now - last_geom_try < GEOM_RETRY_MS then
 		return
 	end
 	last_geom_try = now
@@ -273,14 +312,18 @@ local function request_geometry(pane: number, force: boolean?)
 		if type(result) ~= "table" or result.status ~= 0 then
 			return
 		end
-		local x, y = parse_send_rect(tostring(result.stdout or ""))
+		local x, y, vk = parse_send_rect(tostring(result.stdout or ""))
 		if x == nil or y == nil then
 			return
 		end
 		if pane ~= current_pane then
 			return
 		end
+		if vk ~= nil then
+			last_viewport = vk
+		end
 		geom = { pane = pane, x = x, y = y, at = tern.now() }
+		geom_cache[pane] = { pane = pane, x = x, y = y, at = geom.at }
 		set_place(x, y)
 		if cb_cx ~= nil then
 			local ok_refresh, err = pcall(function()
@@ -299,7 +342,55 @@ local function request_geometry(pane: number, force: boolean?)
 	end
 end
 
-local function refresh(cx: any)
+local refresh: any = nil
+
+local function check_viewport(cx: any)
+	if view_request or geom_request then
+		return
+	end
+	local now = tern.now()
+	if now - last_view_check < VIEW_CHECK_MS then
+		return
+	end
+	last_view_check = now
+	local sock = control_socket()
+	if sock == "" then
+		return
+	end
+	view_request = true
+	local ok = pcall(tern.process.run, { "tern", "ctl", "stats" }, {
+		env = { TERN_PANE_SOCKET = sock },
+		timeout_ms = 1500,
+	}, function(result, cb_cx)
+		view_request = false
+		if type(result) ~= "table" or result.status ~= 0 then
+			return
+		end
+		local vk = viewport_key_from_stats(tostring(result.stdout or ""))
+		if vk == nil then
+			return
+		end
+		if last_viewport == nil then
+			-- Baseline for the first dump; no resize yet.
+			last_viewport = vk
+			return
+		end
+		if vk ~= last_viewport then
+			last_viewport = vk
+			geom = nil
+			geom_cache = {}
+			last_geom_try = -1e9
+			if refresh ~= nil and cb_cx ~= nil then
+				pcall(refresh, cb_cx)
+			end
+		end
+	end)
+	if not ok then
+		view_request = false
+	end
+end
+
+refresh = function(cx: any)
 	if cx == nil then
 		return
 	end
@@ -312,9 +403,11 @@ local function refresh(cx: any)
 	end
 	if pane ~= current_pane then
 		current_pane = pane
-		geom = nil
-		last_geom_try = -1e9
-		set_place(-9999, -9999)
+		local cached = geom_cache[pane]
+		geom = cached
+		if cached == nil then
+			last_geom_try = -1e9
+		end
 	end
 	local state = composer_state(cx)
 	if state == nil then
@@ -323,9 +416,9 @@ local function refresh(cx: any)
 	end
 	local have_geom = geom ~= nil and geom.pane == pane
 	if not have_geom then
-		request_geometry(pane, true)
-	elseif tern.now() - (geom.at or 0) >= GEOM_MS then
 		request_geometry(pane, false)
+	else
+		check_viewport(cx)
 	end
 	push_ui(have_geom, trim(state.text) ~= "")
 end
@@ -429,17 +522,24 @@ tern.command({
 tern.on("focus", function(_ev, cx)
 	pcall(refresh, cx)
 end)
-tern.on("split_resized", function(_ev, cx)
-	if geom ~= nil then
-		geom.at = 0
-	end
+local function invalidate_geometry(cx: any)
+	geom = nil
+	geom_cache = {}
+	last_geom_try = -1e9
 	pcall(refresh, cx)
+end
+
+tern.on("split_resized", function(_ev, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("pane_created", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("pane_closed", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
+end)
+tern.on("zoom_changed", function(_ev, cx)
+	invalidate_geometry(cx)
 end)
 
 tern.ui.mount(MOUNT_ID, {

@@ -67,6 +67,9 @@ def main():
                 line = line.strip()
                 if not line:
                     continue
+                # Todo snapshots are rare; skip parsing unrelated lines.
+                if '"todo"' not in line:
+                    continue
                 try:
                     event = json.loads(line)
                 except Exception:

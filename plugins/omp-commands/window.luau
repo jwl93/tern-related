@@ -6,7 +6,7 @@
 local MOUNT_ID = "hud"
 local MAX_ROWS = 10
 local MAX_TODO_ROWS = 24
-local POLL_MS = 500
+local POLL_MS = 1000
 local TRANSCRIPT_LAST = 80
 
 local mounted = false
@@ -45,32 +45,7 @@ local todo_cache: any = nil
 local todo_pending: any = nil
 local todo_seq = 0
 
--- Share the left dock column with the multi-agent panel: the main border
--- shifts the stage (Files pane included) right so the dock never covers it.
-pcall(tern.css, "dock", [[
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) #panel,
-html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) #panel {
-	border-left: var(--tern-dock-w) solid transparent !important;
-	box-sizing: border-box !important;
-}
-html:has(nav.ft.on) #panel > .tn-stage {
-	margin-left: 0 !important;
-	right: var(--tern-files-w, 240px) !important;
-}
-html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on {
-	left: 100% !important;
-	right: auto !important;
-	width: var(--tern-files-w, 240px) !important;
-}
-html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on > .ft-grip {
-	display: none !important;
-}
-html:has(nav.ft.on) footer#widgetbar {
-	margin-left: 0 !important;
-	margin-right: var(--tern-files-w, 240px) !important;
-}
-]])
-
+-- The left dock column and Files-pane adjustments live in agent-panel's sheet.
 local function one_line(s: string): string
 	local text = string.gsub(s, "[%s\r\n\t]+", " ")
 	text = string.gsub(text, "^%s+", "")

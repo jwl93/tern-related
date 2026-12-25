@@ -32,6 +32,13 @@ def main():
                 line = line.strip()
                 if not line:
                     continue
+                # Skip lines that cannot be a user boundary or a thinking block.
+                if (
+                    '"role":"user"' not in line
+                    and '"role": "user"' not in line
+                    and '"type":"thinking"' not in line
+                ):
+                    continue
                 try:
                     event = json.loads(line)
                 except Exception:

@@ -12,8 +12,8 @@ local BTN_GAP = 8
 local POP_W = 380
 local POP_GAP = 8
 local MAX_ITEMS = 30
-local POLL_MS = 400
-local GEOM_MS = 1000
+local POLL_MS = 1000
+local GEOM_RETRY_MS = 2000
 local SELECTOR = 'nav#tabbar > div.tb-in > div.tb-tabs'
 
 local mounted_btn = false
@@ -165,6 +165,7 @@ local function parse_tabs_rect(stdout: string): any
 	return nil
 end
 
+local last_place_css = ""
 local function apply_place(): boolean
 	if geom == nil then
 		return false
@@ -189,7 +190,10 @@ local function apply_place(): boolean
 	max-height: %.2fpx !important;
 }
 ]], btn_x, btn_y, pop_x, pop_y, POP_W, pop_max_h)
-	pcall(tern.css, "place", css)
+	if css ~= last_place_css then
+		last_place_css = css
+		pcall(tern.css, "place", css)
+	end
 	return true
 end
 
@@ -484,12 +488,12 @@ on_pop_event = function(ev: any, cx: any)
 	resume_entry(cx, entry)
 end
 
-local function request_geometry(force: boolean)
+local function request_geometry(force: boolean?)
 	if geom_request then
 		return
 	end
 	local now = tern.now()
-	if not force and now - last_geom_try < GEOM_MS then
+	if not force and now - last_geom_try < GEOM_RETRY_MS then
 		return
 	end
 	last_geom_try = now
@@ -531,8 +535,6 @@ refresh = function(cx: any)
 		return
 	end
 	if geom == nil then
-		request_geometry(true)
-	elseif tern.now() - (geom.at or 0) >= GEOM_MS then
 		request_geometry(false)
 	end
 	push_button()
@@ -562,23 +564,29 @@ tern.command({
 tern.on("focus", function(_ev, cx)
 	pcall(refresh, cx)
 end)
-tern.on("split_resized", function(_ev, cx)
-	if geom ~= nil then
-		geom.at = 0
-	end
+local function invalidate_geometry(cx: any)
+	geom = nil
+	last_geom_try = -1e9
 	pcall(refresh, cx)
+end
+
+tern.on("split_resized", function(_ev, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("tab_created", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("tab_closed", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("pane_created", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
 end)
 tern.on("pane_closed", function(_ev, cx)
-	pcall(refresh, cx)
+	invalidate_geometry(cx)
+end)
+tern.on("zoom_changed", function(_ev, cx)
+	invalidate_geometry(cx)
 end)
 
 push_button()

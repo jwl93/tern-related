@@ -10,9 +10,54 @@
 
 local watchlist = require("./watchlist")
 
-local CHECK_MS = 400
+local CHECK_MS = 1000
+local SETTINGS_CHECK_MS = 5000
+local WIDGET_ID = "quote-watch/market"
 
 local last_key = ""
+local line_shown = false
+local widget_visible_cache = true
+local widget_checked_at = -1e9
+
+local function config_dir(): string
+	local explicit = tern.getenv("TERN_CONFIG_DIR")
+	if explicit and explicit ~= "" then
+		return explicit
+	end
+	local home = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
+	local osname = tern.runtime.os
+	if osname == "macos" then
+		return home .. "/Library/Application Support/Tern"
+	elseif osname == "windows" then
+		local appdata = tern.getenv("APPDATA")
+		if appdata and appdata ~= "" then
+			return appdata .. "/Tern"
+		end
+		return home .. "/AppData/Roaming/Tern"
+	end
+	local xdg = tern.getenv("XDG_CONFIG_HOME")
+	if xdg and xdg ~= "" then
+		return xdg .. "/tern"
+	end
+	return home .. "/.config/tern"
+end
+
+-- Replacing a style sheet restyles the whole window, so only install the
+-- price-line mask while the quote widget is in the user's widget bar.
+local function widget_visible(): boolean
+	local now = tern.now()
+	if now - widget_checked_at < SETTINGS_CHECK_MS then
+		return widget_visible_cache
+	end
+	widget_checked_at = now
+	local ok, text = pcall(tern.fs.read, config_dir() .. "/settings.json", 256 * 1024)
+	if ok and type(text) == "string" then
+		widget_visible_cache = string.find(text, WIDGET_ID, 1, true) ~= nil
+	else
+		widget_visible_cache = true
+	end
+	return widget_visible_cache
+end
 
 local function percent_encode(s: string): string
 	local out = {}
@@ -71,16 +116,24 @@ end
 local function tick()
 	local ok, snap = pcall(tern.kv.get, "priceLine")
 	if ok and type(snap) == "table" and type(snap.path) == "string" then
-		local key = tostring(snap.key or "")
-		if key ~= last_key then
-			last_key = key
-			local okCss, err = pcall(tern.css, "price-line", price_row_css(snap))
-			if not okCss then
-				tern.log.warn("quote-watch: price line css failed", err)
+		if widget_visible() then
+			local key = tostring(snap.key or "")
+			if key ~= last_key then
+				last_key = key
+				line_shown = true
+				local okCss, err = pcall(tern.css, "price-line", price_row_css(snap))
+				if not okCss then
+					tern.log.warn("quote-watch: price line css failed", err)
+				end
 			end
+		elseif line_shown then
+			last_key = ""
+			line_shown = false
+			pcall(tern.css, "price-line", "")
 		end
-	elseif last_key ~= "" then
+	elseif last_key ~= "" or line_shown then
 		last_key = ""
+		line_shown = false
 		pcall(tern.css, "price-line", "")
 	end
 	tern.timer(CHECK_MS, tick)

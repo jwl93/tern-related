@@ -188,6 +188,22 @@ local function apply_size_css()
 end
 apply_size_css()
 
+local last_dock_state = ""
+local function apply_dock_state(model: any)
+	local hidden = model == nil or model.hidden == true
+	local is_collapsed = model ~= nil and model.collapsed == true
+	local state = if hidden then "H" elseif is_collapsed then "C" else "E"
+	if state == last_dock_state then
+		return
+	end
+	last_dock_state = state
+	local block = if hidden then "0px"
+		elseif is_collapsed then "calc(var(--ap-c, 38px) + var(--tern-dock-gap, 8px))"
+		else "calc(clamp(110px, var(--ap-h, 30vh), calc(100vh - var(--tn-bar, 38px) - 192px)) + var(--tern-dock-gap, 8px))"
+	pcall(tern.css, "dock-state", ":root { --ap-block: " .. block .. "; }")
+end
+apply_dock_state(nil)
+
 local function toast(cx, level: string, text: string, sub: string?)
 	pcall(function()
 		cx:toast(level, text, sub)
@@ -460,6 +476,7 @@ local function mount_now(model: any)
 end
 
 local function push_model(model: any, force: boolean?)
+	apply_dock_state(model)
 	local sig = signature(model)
 	if not force and sig == last_sig and mounted then
 		return

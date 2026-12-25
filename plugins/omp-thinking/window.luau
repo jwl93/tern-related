@@ -9,10 +9,10 @@
 
 local MOUNT_ID = "panel"
 local MAX_STEPS = 4
-local POLL_MS = 300
-local IDLE_POLL_MS = 1000
-local FULL_WORK_MS = 1000
-local FULL_IDLE_MS = 5000
+local POLL_MS = 600
+local IDLE_POLL_MS = 2000
+local FULL_WORK_MS = 2500
+local FULL_IDLE_MS = 15000
 
 local mounted = false
 local last_sig = ""
@@ -51,6 +51,23 @@ local function apply_size_css()
 	pcall(tern.css, "size", size_css())
 end
 apply_size_css()
+
+local last_dock_state = ""
+local function apply_dock_state(model: any)
+	local visible = model ~= nil and model.visible == true
+	local is_collapsed = model ~= nil and model.collapsed == true
+	local state = if not visible then "H" elseif is_collapsed then "C" else "E"
+	if state == last_dock_state then
+		return
+	end
+	last_dock_state = state
+	local block = if not visible then "0px"
+		elseif is_collapsed then "calc(var(--thk-c, 38px) + var(--tern-dock-gap, 8px))"
+		else "calc(var(--thk-h, clamp(140px, 26vh, 360px)) + var(--tern-dock-gap, 8px))"
+	pcall(tern.css, "dock-state", ":root { --thk-block: " .. block .. "; }")
+end
+apply_dock_state(nil)
+
 local full_at = -1e9
 local root_target: string? = nil
 local cached: any = nil
@@ -152,6 +169,7 @@ local function mount_now(model: any)
 end
 
 local function push(model: any)
+	apply_dock_state(model)
 	local sig = build_signature(model)
 	if sig == last_sig and mounted then
 		return
@@ -269,11 +287,20 @@ local function chat_part_of(node: any): string
 	return tostring(node.p.chatPart or "")
 end
 
--- Read the whole surface once and collect the current turn's thinking steps:
--- everything after the last user prompt in main.
+-- Read only the recent tail of the current turn instead of the whole surface:
+-- a shallow pass lists the top-level nodes (depth 1, no bodies), then we walk
+-- the newest messages backwards until enough thinking steps for the panel are
+-- found. Keep the window at about twice the visible steps; older messages
+-- stay out of the scan until a future on-demand view asks for them.
+local SCAN_TOP_NODES = 5000
+local SCAN_TOP_CHARS = 8000
+local SCAN_SUBTREE_NODES = 600
+local SCAN_SUBTREE_CHARS = 24000
+local SCAN_MAX_MESSAGES = 8
+
 local function scan_full(cx: any, pane: number): any
 	local ok, surf = pcall(function()
-		return cx.session:surface(pane, { nodes = 5000, max_chars = 200000 })
+		return cx.session:surface(pane, { nodes = SCAN_TOP_NODES, max_chars = SCAN_TOP_CHARS, depth = 1 })
 	end)
 	if not ok or type(surf) ~= "table" or type(surf.main) ~= "table" then
 		return nil
@@ -295,15 +322,38 @@ local function scan_full(cx: any, pane: number): any
 	end
 	local steps = {}
 	local last_top = nil
-	for i = last_prompt + 1, #tops do
-		local before = #steps
-		collect_thinking(tops[i], steps)
-		if #steps > before then
-			last_top = tostring(tops[i].id or "")
-			if last_top == "" then
-				last_top = nil
+	local scanned = 0
+	for i = #tops, last_prompt + 1, -1 do
+		if scanned >= SCAN_MAX_MESSAGES or #steps >= MAX_STEPS then
+			break
+		end
+		scanned = scanned + 1
+		local id = tostring(tops[i].id or "")
+		if id ~= "" then
+			local ok2, sub = pcall(function()
+				return cx.session:surface(pane, { root = id, nodes = SCAN_SUBTREE_NODES, max_chars = SCAN_SUBTREE_CHARS })
+			end)
+			if ok2 and type(sub) == "table" and type(sub.main) == "table" then
+				local found = {}
+				collect_thinking(sub.main, found)
+				if #found > 0 then
+					if last_top == nil then
+						last_top = id
+					end
+					for k = #found, 1, -1 do
+						table.insert(steps, 1, found[k])
+					end
+				end
 			end
 		end
+	end
+	if #steps > MAX_STEPS then
+		local trimmed = {}
+		local first = #steps - MAX_STEPS + 1
+		for i = first, #steps do
+			trimmed[#trimmed + 1] = steps[i]
+		end
+		steps = trimmed
 	end
 	for i, step in ipairs(steps) do
 		step.index = i
@@ -366,7 +416,7 @@ local function ensure_stamps(cx: any, agent: any, prompt_key: string, force: boo
 	if cached and not force then
 		return
 	end
-	if cached and force and tern.now() - stamps_at < 1500 then
+	if cached and force and tern.now() - stamps_at < 5000 then
 		return
 	end
 	stamps_at = tern.now()
@@ -412,7 +462,7 @@ local function refresh_root(cx: any, agent: any, pane: number)
 		return
 	end
 	local ok, surf = pcall(function()
-		return cx.session:surface(pane, { root = root_target, nodes = 300, max_chars = 40000 })
+		return cx.session:surface(pane, { root = root_target, nodes = 150, max_chars = 20000 })
 	end)
 	if not ok or type(surf) ~= "table" or type(surf.main) ~= "table" then
 		return
