@@ -51,10 +51,35 @@ local function balanceTone(snap): string?
 	return "ok"
 end
 
+local function fmtDuration(minutes: number): string
+	local m = math.floor(tonumber(minutes) or 0)
+	if m <= 0 then
+		return "即将切换"
+	end
+	if m < 60 then
+		return tostring(m) .. " 分钟后"
+	end
+	local h = math.floor(m / 60)
+	local rem = m % 60
+	if h < 24 then
+		if rem > 0 then
+			return tostring(h) .. " 小时 " .. tostring(rem) .. " 分钟后"
+		end
+		return tostring(h) .. " 小时后"
+	end
+	local d = math.floor(h / 24)
+	local dh = h % 24
+	if dh > 0 then
+		return tostring(d) .. " 天 " .. tostring(dh) .. " 小时后"
+	end
+	return tostring(d) .. " 天后"
+end
+
 function M.build(snap): any
 	if type(snap) ~= "table" then
 		return nil
 	end
+	local pricing = if type(snap.pricing) == "table" then snap.pricing else nil
 	local parts: { string } = {}
 	if snap.balance ~= nil then
 		table.insert(parts, money(snap.balance, snap.currency))
@@ -63,6 +88,9 @@ function M.build(snap): any
 	end
 	if snap.input ~= nil or snap.output ~= nil then
 		table.insert(parts, fmtTokens((snap.input or 0) + (snap.output or 0)))
+	end
+	if pricing ~= nil and pricing.short ~= nil and tostring(pricing.short) ~= "" then
+		table.insert(parts, tostring(pricing.short))
 	end
 	if #parts == 0 then
 		return nil
@@ -89,6 +117,42 @@ function M.build(snap): any
 			label = "充值 / 赠金",
 			text = money(snap.toppedUp, snap.currency) .. " / " .. money(snap.granted, snap.currency),
 		})
+	end
+
+	if pricing ~= nil then
+		table.insert(rows, { heading = true, text = "计费时段（官方）" })
+		local isPeak = tostring(pricing.period or "") == "peak"
+		local tier = tostring(pricing.tier or (if isPeak then "高峰价" else "低谷价"))
+		local official = tostring(pricing.official or (if isPeak then "高峰时段" else "空闲时段"))
+		local discount = tostring(pricing.discount or (if isPeak then "标准价" else "5 折"))
+		table.insert(rows, {
+			label = "当前计费",
+			text = tier .. "（" .. official .. "，" .. discount .. "）",
+			tone = if isPeak then "warn" else "ok",
+		})
+		local reason = tostring(pricing.reason or "")
+		if pricing.holiday ~= nil then
+			reason = tostring(pricing.holiday) .. "假期"
+		end
+		local clock = tostring(pricing.beijingClock or pricing.beijingTime or "")
+		local when = tostring(pricing.weekday or "") .. " " .. clock
+		if reason ~= "" then
+			when = when .. " · " .. reason
+		end
+		table.insert(rows, { label = "当前时间", text = when })
+		table.insert(rows, { label = "时区", text = "北京时间（UTC+8）" })
+		if pricing.nextAt ~= nil then
+			table.insert(rows, {
+				label = "下次切换",
+				text = tostring(pricing.nextAt) .. " → " .. tostring(pricing.nextShort or ""),
+			})
+		end
+		if pricing.nextInMinutes ~= nil then
+			table.insert(rows, { label = "距离切换", text = fmtDuration(pricing.nextInMinutes) })
+		end
+		table.insert(rows, { label = "高峰时段", text = "工作日 09:00–12:00、14:00–18:00" })
+		table.insert(rows, { label = "低谷时段", text = "其余时段（含周末及法定节假日）" })
+		table.insert(rows, { label = "节假日表", text = "2026–2027 中国法定节假日" })
 	end
 
 	table.insert(rows, { heading = true, text = "今日用量（本机估算）" })
@@ -120,7 +184,7 @@ function M.build(snap): any
 	})
 	table.insert(rows, {
 		label = "来源",
-		text = "余额 api.deepseek.com · 用量 omp 日志",
+		text = "api.deepseek.com · omp 日志",
 	})
 
 	local view: any = { text = table.concat(parts, " · "), card = rows }

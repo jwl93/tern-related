@@ -7,10 +7,135 @@ deepseek provider. Output is one small JSON object on stdout.
 """
 
 import json
+import math
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
+
+
+# DeepSeek API pricing (https://api-docs.deepseek.com/zh-cn/quick_start/pricing):
+# Beijing time, Monday through Friday excluding Chinese statutory holidays:
+# 09:00-12:00 and 14:00-18:00 are peak (standard price); all other times are
+# off-peak (half price). The holiday ranges below follow the State Council
+# notices for 2026 and 2027; add each new year's notice when it is published.
+BEIJING_TZ = timezone(timedelta(hours=8), "北京时间")
+PEAK_WINDOWS = ((9 * 60, 12 * 60), (14 * 60, 18 * 60))
+WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+HOLIDAY_RANGES = (
+    (date(2026, 1, 1), date(2026, 1, 3), "元旦"),
+    (date(2026, 2, 15), date(2026, 2, 23), "春节"),
+    (date(2026, 4, 4), date(2026, 4, 6), "清明节"),
+    (date(2026, 5, 1), date(2026, 5, 5), "劳动节"),
+    (date(2026, 6, 19), date(2026, 6, 21), "端午节"),
+    (date(2026, 9, 25), date(2026, 9, 27), "中秋节"),
+    (date(2026, 10, 1), date(2026, 10, 7), "国庆节"),
+    (date(2027, 1, 1), date(2027, 1, 3), "元旦"),
+    (date(2027, 2, 5), date(2027, 2, 13), "春节"),
+    (date(2027, 4, 3), date(2027, 4, 5), "清明节"),
+    (date(2027, 5, 1), date(2027, 5, 5), "劳动节"),
+    (date(2027, 6, 9), date(2027, 6, 9), "端午节"),
+    (date(2027, 9, 15), date(2027, 9, 15), "中秋节"),
+    (date(2027, 10, 1), date(2027, 10, 7), "国庆节"),
+)
+
+
+def holiday_name(day):
+    for start, end, name in HOLIDAY_RANGES:
+        if start <= day <= end:
+            return name
+    return None
+
+
+def is_peak_day(day):
+    return day.weekday() < 5 and holiday_name(day) is None
+
+
+def next_peak_day(after_day):
+    day = after_day
+    for _ in range(366):
+        if is_peak_day(day):
+            return day
+        day += timedelta(days=1)
+    return after_day
+
+
+def pricing_status(now=None):
+    """Return the current DeepSeek billing period and the next transition."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    beijing = now.astimezone(BEIJING_TZ)
+    day = beijing.date()
+    minute = beijing.hour * 60 + beijing.minute
+    holiday = holiday_name(day)
+
+    peak_window = None
+    if is_peak_day(day):
+        for start, end in PEAK_WINDOWS:
+            if start <= minute < end:
+                peak_window = (start, end)
+                break
+
+    if peak_window is not None:
+        period = "peak"
+        short = "高峰"
+        official = "高峰时段"
+        tier = "高峰价"
+        discount = "标准价"
+        reason = "工作日"
+        end = peak_window[1]
+        next_dt = datetime.combine(day, dt_time(end // 60, end % 60), tzinfo=BEIJING_TZ)
+        next_period = "offpeak"
+        next_short = "低谷"
+    else:
+        period = "offpeak"
+        short = "低谷"
+        official = "空闲时段"
+        tier = "低谷价"
+        discount = "5 折"
+        reason = holiday or ("周末" if day.weekday() >= 5 else "工作日")
+        if is_peak_day(day) and minute < 9 * 60:
+            next_day = day
+            next_hour = 9
+        elif is_peak_day(day) and minute < 14 * 60:
+            next_day = day
+            next_hour = 14
+        else:
+            next_day = next_peak_day(day + timedelta(days=1))
+            next_hour = 9
+        next_dt = datetime.combine(next_day, dt_time(next_hour, 0), tzinfo=BEIJING_TZ)
+        next_period = "peak"
+        next_short = "高峰"
+
+    days_diff = (next_dt.date() - day).days
+    if days_diff == 0:
+        next_at = "今天 " + next_dt.strftime("%H:%M")
+    elif days_diff == 1:
+        next_at = "明天 " + next_dt.strftime("%H:%M")
+    else:
+        next_at = next_dt.strftime("%m-%d") + " " + WEEKDAY_NAMES[next_dt.weekday()] + " " + next_dt.strftime("%H:%M")
+    minutes = max(0, math.ceil((next_dt - beijing).total_seconds() / 60))
+
+    status = {
+        "period": period,
+        "short": short,
+        "official": official,
+        "tier": tier,
+        "discount": discount,
+        "reason": reason,
+        "weekday": WEEKDAY_NAMES[day.weekday()],
+        "beijingTime": beijing.strftime("%Y-%m-%d %H:%M"),
+        "beijingClock": beijing.strftime("%H:%M"),
+        "nextPeriod": next_period,
+        "nextShort": next_short,
+        "nextAt": next_at,
+        "nextInMinutes": minutes,
+    }
+    if holiday is not None:
+        status["holiday"] = holiday
+    return status
 
 
 def parse_ts(value):
@@ -121,6 +246,7 @@ def main():
         "cacheWrite": tokens["cacheWrite"],
         "cost": round(cost, 6),
         "generatedAt": int(time.time()),
+        "pricing": pricing_status(),
     }
     sys.stdout.buffer.write(
         json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

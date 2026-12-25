@@ -16,6 +16,7 @@ local function snapshotKey(s): string
 	if type(s) ~= "table" then
 		return ""
 	end
+	local p = if type(s.pricing) == "table" then s.pricing else {}
 	return table.concat({
 		tostring(s.updatedAt or ""),
 		tostring(s.balance or ""),
@@ -26,6 +27,9 @@ local function snapshotKey(s): string
 		tostring(s.cost or ""),
 		tostring(s.balanceError or ""),
 		tostring(s.usageError or ""),
+		tostring(p.period or ""),
+		tostring(p.nextAt or ""),
+		tostring(p.nextInMinutes or ""),
 	}, "|")
 end
 
@@ -76,7 +80,7 @@ end
 
 tern.chrome.widget("balance", {
 	name = "DeepSeek 额度",
-	description = "使用 DeepSeek 模型时显示 API 余额与今日用量",
+	description = "使用 DeepSeek 模型时显示 API 余额、今日用量与计费时段",
 	icon = "provider:deepseek",
 	styles = { "text" },
 	render = function()

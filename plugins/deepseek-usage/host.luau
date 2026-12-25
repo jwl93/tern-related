@@ -26,6 +26,7 @@ type Snapshot = {
 	cacheRead: number?,
 	cost: number?,
 	usageError: string?,
+	pricing: any?,
 	updatedAt: number?,
 }
 
@@ -188,6 +189,9 @@ local function pollUsage()
 				snap.output = num(data.output) or 0
 				snap.cacheRead = num(data.cacheRead) or 0
 				snap.cost = num(data.cost) or 0
+				if type(data.pricing) == "table" then
+					snap.pricing = data.pricing
+				end
 				snap.usageError = nil
 				snap.updatedAt = os.time()
 				save()
@@ -209,7 +213,7 @@ end
 
 tern.chrome.widget("balance", {
 	name = "DeepSeek 额度",
-	description = "使用 DeepSeek 模型时显示 API 余额与今日用量",
+	description = "使用 DeepSeek 模型时显示 API 余额、今日用量与计费时段",
 	icon = "provider:deepseek",
 	styles = { "text" },
 	render = function()

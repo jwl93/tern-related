@@ -32,7 +32,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | 插件 id | 说明 |
 | --- | --- |
 | `agent-panel` | 左侧停靠栏多智能体面板 |
-| `deepseek-usage` | DeepSeek 余额与今日用量小组件 |
+| `deepseek-usage` | DeepSeek 余额、今日用量与计费高峰/低谷小组件 |
 | `file-open` | 默认在新标签页打开文件 |
 | `marketplace` | Awesome Tern 插件市场，支持按类型/分类/来源筛选与搜索 |
 | `omp-commands` | 左侧「执行命令」面板（含任务清单与任务标签） |
@@ -48,7 +48,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；仅在聚焦 DeepSeek 模型时显示 |
+| `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；显示官方计费时段（高峰/低谷）、切换时间与规则；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |
 | `plugins/omp-commands/` | 左侧停靠栏「执行命令」面板（可点击标题栏收起，位于思考面板下方）：显示当前 omp 会话最近 10 条执行命令（最新在上，带开始时间、耗时与所属任务标签）；若会话有 todo 任务清单，顶部显示各阶段/任务进度（完成、进行中、待办）；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏；占满剩余高度，底部握柄可拖拽调整高度（双击恢复默认） |

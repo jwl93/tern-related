@@ -15,6 +15,12 @@ tern plugin install github.com/jwl93/tern-related/plugins/deepseek-usage
 - Shows the DeepSeek account balance from the official `/user/balance` endpoint
   and today's estimated requests, input/output tokens, cache hits and cost from
   local omp session logs.
+- Shows the current official
+  [DeepSeek billing period](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)
+  as `高峰` or `低谷` in the widget bar, with the current tier, Beijing time,
+  next transition and pricing rule in the hover card. Peak is Monday–Friday
+  09:00–12:00 and 14:00–18:00 Beijing time (excluding Chinese statutory
+  holidays); all other times are off-peak, priced at half the peak rate.
 - Only visible when the focused agent's model contains `deepseek`; updates every
   minute in the host half and immediately when the focused model changes.
 - Warns in the widget tone when the balance is low, and reports balance or usage
@@ -37,6 +43,9 @@ variables); `~/.zshrc` is only used on macOS/Linux.
 - Python 3 on `PATH` (override with `PYTHON_BIN`).
 - A valid DeepSeek API key for the balance request; usage is a local estimate
   from omp session logs (DeepSeek exposes no usage API).
+- The peak/off-peak holiday calendar in `usage.py` covers Chinese statutory
+  holidays for 2026–2027, following the State Council notices. Update
+  `HOLIDAY_RANGES` when the next year's schedule is published.
 
 ## Files
 
@@ -46,4 +55,4 @@ variables); `~/.zshrc` is only used on macOS/Linux.
 | `host.luau` | Polls balance and local omp usage into plugin `kv` |
 | `window.luau` | Shows or hides the widget for the focused model |
 | `widget.luau`, `deepseek-usage.css` | Widget rendering and styles |
-| `usage.py` | Aggregates today's omp usage for the DeepSeek provider |
+| `usage.py` | Aggregates today's omp usage and computes the peak/off-peak billing period |

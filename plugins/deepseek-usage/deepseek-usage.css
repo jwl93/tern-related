@@ -6,5 +6,5 @@
 }
 
 #widgetbar .wg[data-widget='deepseek-usage/balance'] .wg-v::before {
-  content: '¥999.99 · 999M';
+  content: '¥999.99 · 999M · 低谷';
 }
