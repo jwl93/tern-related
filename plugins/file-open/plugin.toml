@@ -1,0 +1,7 @@
+schema = 1
+id = "file-open"
+name = "File Open"
+version = "0.1.0"
+description = "Opens files in the focused pane's slot (full tab area) instead of splitting beside it."
+icon = "file"
+window = "window.luau"
