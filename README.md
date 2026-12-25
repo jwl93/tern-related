@@ -58,6 +58,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `plugins/omp-preview/` | omp 聊天内容靠左对齐（Reader / Spine 皮肤不再居中）；用 Tern 内置浏览器在右侧打开网页预览时，自动把分屏比例调整为 60/40（左聊天、右网页） |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
+| `plugins/wechat-bridge/` | 微信 ClawBot 桥接小组件：显示绑定关系、桥接进程状态、当前 Tern 面板与 omp 会话 |
 | `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭，双击标题或点 `✎` 可重命名智能体；底部握柄拖拽调整高度、右缘握柄拖拽调整停靠列宽度（双击恢复默认）；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧并可拖左缘握柄调整宽度（默认 240px，双击恢复），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
@@ -136,7 +137,7 @@ python3 scripts/merge_settings.py config/settings.patch.json "$CONFIG_DIR/settin
 
 `doctor.sh` 对必需项失败返回非零；DeepSeek API key、omp 或 omp 配置缺失只作为 warning 提示，找到 omp 后会校验 `config/omp.patch` 的每个键与 `TITLE_SYSTEM.md`。
 
-Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`；插件内部已适配 `USERPROFILE`/`APPDATA` 路径与 PowerShell/cmd 的 SSH 参数引用。插件市场目录优先从 GitHub contents API（raw）拉取以避免 jsDelivr 分支缓存滞后，失败时依次回退 `raw.githubusercontent.com` 和 jsDelivr。
+Windows 适配：Tern 配置目录为 `%APPDATA%\Tern`（插件数据在 `%LOCALAPPDATA%\Tern\plugin-data`）；插件路径读取兼容 `USERPROFILE`/`APPDATA`；Python 插件脚本以 UTF-8 字节写 stdout，避免中文标题/任务在 Windows 控制台代码页下失败；`omp-new-session`/`omp-sessions` 从 `\\.\pipe\tern-<USERNAME>-admin` 获取窗口几何，Windows 壳层命令使用 PowerShell 单引号引用；`deploy.sh` 跳过未变化插件并在更新已加载插件前先卸载移除；插件市场更新插件时也先移除再安装。Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件栏用 `gpu` 代替 `load`。插件市场目录优先从 GitHub contents API（raw）拉取以避免 jsDelivr 分支缓存滞后，失败时依次回退 `raw.githubusercontent.com` 和 jsDelivr。
 
 ## 国内开发环境
 

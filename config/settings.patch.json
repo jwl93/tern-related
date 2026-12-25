@@ -57,6 +57,10 @@
     {
       "id": "quote-watch/market",
       "style": "graph"
+    },
+    {
+      "id": "wechat-bridge/binding",
+      "style": "text"
     }
   ],
   "surface_fold_work": true,

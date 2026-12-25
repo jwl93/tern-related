@@ -1,0 +1,7 @@
+schema = 1
+id = "wechat-bridge"
+name = "WeChat ClawBot Bridge"
+version = "0.1.0"
+description = "Shows WeChat ClawBot binding status and its link to the current omp session."
+icon = "message"
+window = "window.luau"
