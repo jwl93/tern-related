@@ -16,8 +16,12 @@ A single Tern plugin that turns the Awesome Tern community catalog into an
 in-Tern marketplace:
 
 - fetches and caches `list.yml` from Awesome Tern (GitHub contents API raw, then raw.githubusercontent.com, then jsDelivr fallback; 6 h TTL)
-- searches names, descriptions, categories, and kinds
-- filters by 全部 / 插件 / 已安装 / 应用 / 其他
+- searches names, descriptions, categories, sources, and kinds
+- filters by type (全部 / 插件 / 已安装 / 应用 / 其他, with live counts)
+- filters by **分类** (grouped Awesome Tern categories with facet counts) and
+  **来源** (GitHub owner or site host), both searchable and counted against the
+  other active filters
+- shows a result summary with active filter conditions and one-click clear
 - shows installed state, version, load status, and origin of every plugin
 - installs / updates (`--force`) / uninstalls / unlinks plugins via `tern plugin`
 - lists locally installed plugins that are not in the catalog (`已安装` filter)
@@ -29,7 +33,8 @@ in-Tern marketplace:
 - Widget bar: pin **插件市场** (marketplace/market) in Edit widgets; click it or its
   card's **打开市场** button
 - Keyboard: `/` or ⌘F focus search, ↑↓ move, Enter/o open source, `i` install or
-  update, `d` remove (then `y` to confirm), `r` refresh, Tab cycle filters
+  update, `d` remove (then `y` to confirm), `r` refresh, Tab cycle type
+  filters, Esc close an open filter or clear active filters
 
 ## Files
 

@@ -229,6 +229,7 @@ function M.orphan_entries()
 			if inst.origin and type(inst.origin.url) == "string" then
 				url = inst.origin.url
 			end
+			local src = catalog.source_of(url)
 			table.insert(out, {
 				key = "installed-" .. inst.id,
 				id = "installed|" .. inst.id,
@@ -237,6 +238,10 @@ function M.orphan_entries()
 				kind = "installed",
 				description = inst.description or "",
 				category = "本机已安装",
+				topCategory = "本机已安装",
+				source = src.label,
+				sourceKey = src.key,
+				host = src.host,
 				installSrc = nil,
 				orphan = inst,
 			})

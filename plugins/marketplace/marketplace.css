@@ -1,6 +1,12 @@
-/* Keep the kind filter toolbar aligned with the search field and list. */
+/* Keep filter controls on the toolbar baseline and long selected labels compact. */
 [data-surface="plugin.marketplace.market"] .sf-tabs.seg {
-  align-self: flex-start;
+  align-self: center;
   margin-left: 0;
-  margin-right: auto;
+  margin-right: 0;
+}
+[data-surface="plugin.marketplace.market"] .sf-select .sf-select-v {
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

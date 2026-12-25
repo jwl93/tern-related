@@ -56,6 +56,38 @@ local function github_parts(url: string)
 	}
 end
 
+-- A human label and stable key for where an entry comes from: the GitHub
+-- owner for repository links, otherwise the site's host (or 本地 for links
+-- with no address).
+function M.source_of(url: string)
+	local p = github_parts(url)
+	if p then
+		return {
+			label = p.owner,
+			key = "gh:" .. string.lower(p.owner),
+			host = "github.com",
+		}
+	end
+	local u = string.gsub(url or "", "^https?://", "")
+	u = string.gsub(u, "^www%.", "")
+	local host = string.match(u, "^([^/#?]+)") or ""
+	if host ~= "" then
+		return {
+			label = host,
+			key = "host:" .. string.lower(host),
+			host = host,
+		}
+	end
+	return { label = "本地", key = "local" }
+end
+
+-- Top-level Awesome Tern category (`Agents · Orchestration` -> `Agents`).
+function M.top_category(category: string?): string
+	local top = string.match(category or "", "^([^·]+)")
+	top = trim(top or "")
+	return if top ~= "" then top else "未分类"
+end
+
 -- The install source for a catalog URL, in the form `tern plugin install`
 -- takes (`github.com/OWNER/REPO[/PATH]`), or nil for links that do not name a
 -- package directory (docs, apps, pull requests, single files).
@@ -102,6 +134,7 @@ function M.parse(text: string)
 			if subcategory and subcategory ~= "" then
 				cat = cat .. " · " .. subcategory
 			end
+			local src = M.source_of(cur.url)
 			local idx = #entries + 1
 			local entry = {
 				key = "e" .. idx,
@@ -113,6 +146,10 @@ function M.parse(text: string)
 				description = cur.description,
 				repo = cur.repo,
 				category = cat,
+				topCategory = M.top_category(cat),
+				source = src.label,
+				sourceKey = src.key,
+				host = src.host,
 				installSrc = if cur.kind == "plugin" then M.install_source(cur.url) else nil,
 			}
 			table.insert(entries, entry)
@@ -177,6 +214,8 @@ function M.matches(entry: any, tokens: { string }, installed: any): boolean
 		entry.description or "",
 		entry.kind or "",
 		entry.category or "",
+		entry.source or "",
+		entry.repo or "",
 		entry.installSrc or "",
 		if installed then (installed.name or "") .. " " .. (installed.id or "") else "",
 	}

@@ -12,6 +12,8 @@ local OP_TIMEOUT_MS = 180000
 local LIST_PREFIX = "main.results."
 local QUERY_ID = "main.query"
 local FILTER_ORDER = { "all", "plugin", "installed", "app", "other" }
+local CATEGORY_ALL = "全部"
+local SOURCE_ALL = "全部"
 
 local blocks: { [number]: any } = {}
 local children: { [number]: any } = {}
@@ -66,33 +68,354 @@ local function status_label(inst): string
 	return if s ~= "" then s else "已安装"
 end
 
-local function current_entries(state)
-	local tokens = catalog.tokens(state.query)
-	local vis: { any } = {}
-	local filter = state.filter or "all"
+local function category_value(state): string
+	local v = state.category
+	if type(v) ~= "string" or v == "" or v == "all" then
+		return CATEGORY_ALL
+	end
+	return v
+end
+
+local function source_value(state): string
+	local v = state.source
+	if type(v) ~= "string" or v == "" or v == "all" then
+		return SOURCE_ALL
+	end
+	return v
+end
+
+local function category_matches(entry, value: string): boolean
+	if value == CATEGORY_ALL then
+		return true
+	end
+	local cat = entry.category or ""
+	if string.sub(value, 1, 4) == "top:" then
+		return catalog.top_category(cat) == string.sub(value, 5)
+	elseif string.sub(value, 1, 4) == "cat:" then
+		return cat == string.sub(value, 5)
+	end
+	return true
+end
+
+local function source_matches(entry, value: string): boolean
+	if value == SOURCE_ALL then
+		return true
+	end
+	return entry.sourceKey == value
+end
+
+local function type_matches(entry, filter: string, inst: any): boolean
 	if filter == "installed" then
-		for _, e in ipairs(store.catalog_entries()) do
-			local inst = store.installed_for(e)
-			if inst and catalog.matches(e, tokens, inst) then
-				table.insert(vis, e)
-			end
+		return inst ~= nil
+	elseif filter == "plugin" then
+		return entry.kind == "plugin"
+	elseif filter == "app" then
+		return entry.kind == "app"
+	elseif filter == "other" then
+		return entry.kind ~= "plugin" and entry.kind ~= "app"
+	end
+	return true
+end
+
+-- Entries matching every filter except `ignore` ("category" or "source"),
+-- used to compute facet counts for the filter menus.
+local function pool_entries(state, ignore: string?): { any }
+	local tokens = catalog.tokens(state.query)
+	local filter = state.filter or "all"
+	local category = category_value(state)
+	local source = source_value(state)
+	local out: { any } = {}
+	local function keep(entry, inst)
+		if not type_matches(entry, filter, inst) then
+			return false
 		end
-		for _, orphan in ipairs(store.orphan_entries()) do
-			if catalog.matches(orphan, tokens, orphan.orphan) then
-				table.insert(vis, orphan)
-			end
+		if ignore ~= "category" and not category_matches(entry, category) then
+			return false
 		end
-		return vis
+		if ignore ~= "source" and not source_matches(entry, source) then
+			return false
+		end
+		return catalog.matches(entry, tokens, inst)
 	end
 	for _, e in ipairs(store.catalog_entries()) do
-		local ok_kind = filter == "all"
-			or (filter == "plugin" and e.kind == "plugin")
-			or (filter == "app" and e.kind == "app")
-			or (filter == "other" and e.kind ~= "plugin" and e.kind ~= "app")
-		if ok_kind then
-			local inst = store.installed_for(e)
-			if catalog.matches(e, tokens, inst) then
-				table.insert(vis, e)
+		local inst = store.installed_for(e)
+		if keep(e, inst) then
+			table.insert(out, e)
+		end
+	end
+	if filter == "installed" then
+		for _, orphan in ipairs(store.orphan_entries()) do
+			if keep(orphan, orphan.orphan) then
+				table.insert(out, orphan)
+			end
+		end
+	end
+	return out
+end
+
+-- All entries that can contribute filter labels, kept stable across type
+-- switches so a selected value always has a readable label.
+local function option_entries(_state): { any }
+	local out: { any } = {}
+	for _, e in ipairs(store.catalog_entries()) do
+		table.insert(out, e)
+	end
+	for _, orphan in ipairs(store.orphan_entries()) do
+		table.insert(out, orphan)
+	end
+	return out
+end
+
+local function split_category(cat: string?): (string, string?)
+	local top, rest = string.match(cat or "", "^([^·]+)·%s*(.*)$")
+	if top then
+		return catalog.trim(top), catalog.trim(rest)
+	end
+	return catalog.top_category(cat), nil
+end
+
+local function build_category_options(state): { any }
+	local pool = pool_entries(state, "category")
+	local counts: { [string]: number } = {}
+	local top_counts: { [string]: number } = {}
+	for _, e in ipairs(pool) do
+		local cat = e.category or "未分类"
+		counts[cat] = (counts[cat] or 0) + 1
+		local top = catalog.top_category(cat)
+		top_counts[top] = (top_counts[top] or 0) + 1
+	end
+	local groups: { [string]: any } = {}
+	local order: { string } = {}
+	for _, e in ipairs(option_entries(state)) do
+		local cat = e.category or "未分类"
+		local top, sub = split_category(cat)
+		local grp = groups[top]
+		if not grp then
+			grp = { subs = {}, seen = {} }
+			groups[top] = grp
+			table.insert(order, top)
+		end
+		if sub and sub ~= "" and not grp.seen[cat] then
+			grp.seen[cat] = true
+			table.insert(grp.subs, cat)
+		end
+	end
+	table.sort(order, function(a, b)
+		local ca, cb = top_counts[a] or 0, top_counts[b] or 0
+		if ca ~= cb then
+			return ca > cb
+		end
+		return string.lower(a) < string.lower(b)
+	end)
+	local options: { any } = {
+		{ value = CATEGORY_ALL, label = "全部", detail = tostring(#pool) },
+	}
+	for _, top in ipairs(order) do
+		local grp = groups[top]
+		table.sort(grp.subs, function(a, b)
+			local ca, cb = counts[a] or 0, counts[b] or 0
+			if ca ~= cb then
+				return ca > cb
+			end
+			return string.lower(a) < string.lower(b)
+		end)
+		table.insert(options, {
+			value = "top:" .. top,
+			label = "全部 " .. top,
+			detail = tostring(top_counts[top] or 0),
+			group = top,
+		})
+		for _, cat in ipairs(grp.subs) do
+			table.insert(options, {
+				value = "cat:" .. cat,
+				label = cat,
+				detail = tostring(counts[cat] or 0),
+				group = top,
+			})
+		end
+	end
+	return options
+end
+
+local function build_source_options(state): { any }
+	local pool = pool_entries(state, "source")
+	local counts: { [string]: number } = {}
+	for _, e in ipairs(pool) do
+		local key = e.sourceKey or "local"
+		counts[key] = (counts[key] or 0) + 1
+	end
+	local labels: { [string]: string } = {}
+	local keys: { string } = {}
+	for _, e in ipairs(option_entries(state)) do
+		local key = e.sourceKey or "local"
+		if labels[key] == nil then
+			labels[key] = e.source or "本地"
+			table.insert(keys, key)
+		end
+	end
+	table.sort(keys, function(a, b)
+		local ca, cb = counts[a] or 0, counts[b] or 0
+		if ca ~= cb then
+			return ca > cb
+		end
+		return string.lower(labels[a]) < string.lower(labels[b])
+	end)
+	local options: { any } = {
+		{ value = SOURCE_ALL, label = "全部", detail = tostring(#pool) },
+	}
+	for _, key in ipairs(keys) do
+		table.insert(options, {
+			value = key,
+			label = labels[key],
+			detail = tostring(counts[key] or 0),
+		})
+	end
+	return options
+end
+
+local function select_options(state, kind: string): { any }
+	if kind == "category" then
+		return build_category_options(state)
+	end
+	return build_source_options(state)
+end
+
+local function filter_select_options(options: { any }, query: string): { any }
+	local tokens = catalog.tokens(query)
+	if #tokens == 0 then
+		return options
+	end
+	local out: { any } = {}
+	for _, opt in ipairs(options) do
+		local hay = string.lower(
+			tostring(opt.label or "") .. " " .. tostring(opt.group or "") .. " " .. tostring(opt.value or "")
+		)
+		local ok = true
+		for _, tok in ipairs(tokens) do
+			if string.find(hay, tok, 1, true) == nil then
+				ok = false
+				break
+			end
+		end
+		if ok then
+			table.insert(out, opt)
+		end
+	end
+	return out
+end
+
+local function shown_select(state, kind: string)
+	local all = select_options(state, kind)
+	local shown = if state.selectOpen == kind
+		then filter_select_options(all, state.selectQuery or "")
+		else all
+	local active: string? = nil
+	if state.selectOpen == kind then
+		active = state.selectActive
+		local found = false
+		for _, opt in ipairs(shown) do
+			if opt.value == active then
+				found = true
+				break
+			end
+		end
+		if not found then
+			active = if shown[1] then shown[1].value else nil
+		end
+	end
+	return all, shown, active
+end
+
+local function set_filter_value(state, kind: string, value: any)
+	local v = if type(value) == "string" and value ~= "" then value else CATEGORY_ALL
+	if kind == "category" then
+		state.category = v
+	elseif kind == "source" then
+		state.source = v
+	end
+	state.selectOpen = nil
+	state.selectQuery = ""
+	state.selectActive = ""
+	state.pendingRemoval = nil
+end
+
+local function reset_select_active(state, kind: string)
+	local all = select_options(state, kind)
+	local shown = filter_select_options(all, state.selectQuery or "")
+	state.selectActive = if shown[1] then shown[1].value else ""
+end
+
+local function select_move(state, kind: string, delta: number)
+	local _, shown, active = shown_select(state, kind)
+	if #shown == 0 then
+		return
+	end
+	local idx = 0
+	for i, opt in ipairs(shown) do
+		if opt.value == active then
+			idx = i
+			break
+		end
+	end
+	if idx == 0 then
+		idx = if delta > 0 then 1 else #shown
+	else
+		idx = math.clamp(idx + delta, 1, #shown)
+	end
+	state.selectActive = shown[idx].value
+end
+
+local function select_commit(state, kind: string): boolean
+	local _, shown, active = shown_select(state, kind)
+	local value = active
+	if value == nil and shown[1] then
+		value = shown[1].value
+	end
+	if value ~= nil then
+		set_filter_value(state, kind, value)
+		return true
+	end
+	return false
+end
+
+local function select_option_label(options: { any }, value: string): string?
+	for _, opt in ipairs(options) do
+		if opt.value == value then
+			return opt.label
+		end
+	end
+	return nil
+end
+
+local function has_active_filters(state): boolean
+	return state.query ~= ""
+		or (state.filter or "all") ~= "all"
+		or category_value(state) ~= CATEGORY_ALL
+		or source_value(state) ~= SOURCE_ALL
+end
+
+local function current_entries(state)
+	local tokens = catalog.tokens(state.query)
+	local filter = state.filter or "all"
+	local category = category_value(state)
+	local source = source_value(state)
+	local vis: { any } = {}
+	local function keep(entry, inst)
+		return type_matches(entry, filter, inst)
+			and category_matches(entry, category)
+			and source_matches(entry, source)
+			and catalog.matches(entry, tokens, inst)
+	end
+	for _, e in ipairs(store.catalog_entries()) do
+		local inst = store.installed_for(e)
+		if keep(e, inst) then
+			table.insert(vis, e)
+		end
+	end
+	if filter == "installed" then
+		for _, orphan in ipairs(store.orphan_entries()) do
+			if keep(orphan, orphan.orphan) then
+				table.insert(vis, orphan)
 			end
 		end
 	end
@@ -341,8 +664,22 @@ local function blur_search(state, cx)
 	end)
 end
 
+local function clear_filters(state, cx)
+	state.query = ""
+	state.filter = "all"
+	state.category = CATEGORY_ALL
+	state.source = SOURCE_ALL
+	state.selectOpen = nil
+	state.selectQuery = ""
+	state.selectActive = ""
+	state.pendingRemoval = nil
+	if state.searchFocused then
+		blur_search(state, cx)
+	end
+end
+
 local function list_lines(cx, has_warning: boolean): number
-	local reserved = if has_warning then 20 else 17
+	local reserved = if has_warning then 22 else 19
 	return math.max(5, math.floor((cx.rows - reserved) * 0.64))
 end
 
@@ -357,8 +694,15 @@ local function detail_view(state, entry, inst, cx)
 		{ "类型", info.label },
 		{ "分类", entry.category or "—" },
 	}
+	if entry.source and entry.source ~= "" then
+		local source_text = entry.source
+		if entry.host and entry.host ~= "" and entry.host ~= "github.com" then
+			source_text = source_text .. " · " .. entry.host
+		end
+		table.insert(rows, { "来源", source_text })
+	end
 	if entry.url and entry.url ~= "" then
-		table.insert(rows, { "来源", ui.link(catalog.pretty_url(entry.url), entry.url, "link") })
+		table.insert(rows, { "链接", ui.link(catalog.pretty_url(entry.url), entry.url, "link") })
 	elseif inst and inst.linked then
 		table.insert(rows, { "本地目录", { ui.span(inst.linked, "path") } })
 	end
@@ -580,18 +924,18 @@ local function main_view(state, cx): any
 	local has_warning = cat_err ~= nil or inst_err ~= nil
 
 	local filters = {
-		{ id = "all", label = "全部" },
-		{ id = "plugin", label = "插件" },
-		{ id = "installed", label = "已安装" },
-		{ id = "app", label = "应用" },
-		{ id = "other", label = "其他" },
+		{ id = "all", label = { ui.span("全部 "), ui.span(tostring(counts.total), "muted") } },
+		{ id = "plugin", label = { ui.span("插件 "), ui.span(tostring(counts.plugin), "muted") } },
+		{ id = "installed", label = { ui.span("已安装 "), ui.span(tostring(counts.installed), "muted") } },
+		{ id = "app", label = { ui.span("应用 "), ui.span(tostring(counts.app), "muted") } },
+		{ id = "other", label = { ui.span("其他 "), ui.span(tostring(counts.other), "muted") } },
 	}
 
 	local input = ui.node("input", {
 		key = "query",
 		text = state.query,
 		cursor = catalog.utf16_len(state.query),
-		placeholder = "搜索名称、描述、分类…",
+		placeholder = "搜索名称、描述、分类、来源…",
 		icon = "search",
 		keys = { "cmd", "f" },
 		clear = true,
@@ -602,6 +946,87 @@ local function main_view(state, cx): any
 		active = state.filter,
 		items = filters,
 	})
+
+	local cat_all, cat_shown, cat_active = shown_select(state, "category")
+	local src_all, src_shown, src_active = shown_select(state, "source")
+	local category_open = state.selectOpen == "category"
+	local source_open = state.selectOpen == "source"
+	local category_select = ui.node("select", {
+		key = "category",
+		variant = "quiet",
+		label = "分类",
+		value = category_value(state),
+		options = cat_shown,
+		search = true,
+		open = category_open,
+		query = if category_open then state.selectQuery else "",
+		cursor = if category_open then catalog.utf16_len(state.selectQuery) else nil,
+		active = cat_active,
+		total = #cat_all,
+		empty = "没有匹配的分类",
+		placeholder = "搜索分类…",
+		title = "按分类筛选",
+	})
+	local source_select = ui.node("select", {
+		key = "source",
+		variant = "quiet",
+		label = "来源",
+		value = source_value(state),
+		options = src_shown,
+		search = true,
+		open = source_open,
+		query = if source_open then state.selectQuery else "",
+		cursor = if source_open then catalog.utf16_len(state.selectQuery) else nil,
+		active = src_active,
+		total = #src_all,
+		empty = "没有匹配的来源",
+		placeholder = "搜索作者或站点…",
+		title = "按来源筛选",
+	})
+	local toolbar = ui.node("row", {
+		key = "toolbar",
+		gap = "sm",
+		wrap = true,
+		align = "center",
+	}, {
+		tabs,
+		ui.node("row", { grow = 1 }),
+		category_select,
+		source_select,
+	})
+
+	local filters_active = has_active_filters(state)
+	local summary: any = nil
+	if filters_active then
+		local spans: { any } = {
+			ui.span(string.format("显示 %d 条", #visible), "muted"),
+		}
+		if category_value(state) ~= CATEGORY_ALL then
+			local label = select_option_label(cat_all, category_value(state)) or category_value(state)
+			table.insert(spans, ui.span(" · 分类：" .. label, "muted"))
+		end
+		if source_value(state) ~= SOURCE_ALL then
+			local label = select_option_label(src_all, source_value(state)) or source_value(state)
+			table.insert(spans, ui.span(" · 来源：" .. label, "muted"))
+		end
+		if state.query ~= "" then
+			table.insert(spans, ui.span(" · 搜索：" .. state.query, "muted"))
+		end
+		summary = set_key(ui.node("row", {
+			gap = "sm",
+			wrap = true,
+			align = "center",
+		}, {
+			ui.text(spans),
+			ui.node("row", { grow = 1 }),
+			ui.button("清除筛选", {
+				icon = "funnel-x",
+				size = "sm",
+				variant = "quiet",
+				actions = { click = "clear-filters" },
+			}),
+		}), "summary")
+	end
 
 	local items: { any } = {}
 	for _, e in ipairs(visible) do
@@ -632,7 +1057,7 @@ local function main_view(state, cx): any
 	lp.key = "results"
 	lp.selected = if selected then LIST_PREFIX .. selected.key else nil
 	lp.filter = state.query
-	lp.empty = { ui.span(if state.query ~= "" then "没有匹配的条目" else "目录为空", "muted") }
+	lp.empty = { ui.span(if filters_active then "没有符合筛选条件的条目" else "目录为空", "muted") }
 	lp.max = { lines = list_lines(cx, has_warning) }
 	lp.virtual = true
 	list.p = lp
@@ -645,7 +1070,10 @@ local function main_view(state, cx): any
 		end
 	end
 
-	local root_children: { any } = { header, input, tabs }
+	local root_children: { any } = { header, input, toolbar }
+	if summary ~= nil then
+		table.insert(root_children, summary)
+	end
 	if cat_err ~= nil then
 		table.insert(root_children, set_key(ui.text({
 			ui.span("目录刷新失败：" .. cat_err .. "，当前显示缓存目录。", "warning"),
@@ -661,7 +1089,9 @@ local function main_view(state, cx): any
 		table.insert(root_children, detail_view(state, selected, store.installed_for(selected), cx))
 	else
 		table.insert(root_children, set_key(ui.text({
-			ui.span("没有匹配的条目。按 / 搜索，Tab 切换筛选，r 刷新目录。", "muted"),
+			ui.span(if filters_active
+				then "没有匹配的条目。按 Esc 清除筛选，调整分类或来源，或按 / 搜索。"
+				else "目录为空。按 r 刷新目录。", "muted"),
 		}), "hint"))
 	end
 	return ui.col(root_children)
@@ -686,6 +1116,11 @@ tern.block.define("market", {
 			cx = cx,
 			query = "",
 			filter = "all",
+			category = CATEGORY_ALL,
+			source = SOURCE_ALL,
+			selectOpen = nil,
+			selectQuery = "",
+			selectActive = "",
 			selectedId = nil,
 			searchFocused = false,
 			show_log = false,
@@ -707,6 +1142,12 @@ tern.block.define("market", {
 						break
 					end
 				end
+			end
+			if type(saved.category) == "string" and saved.category ~= "" and saved.category ~= "all" then
+				st.category = saved.category
+			end
+			if type(saved.source) == "string" and saved.source ~= "" and saved.source ~= "all" then
+				st.source = saved.source
 			end
 			if type(saved.selectedId) == "string" then
 				st.selectedId = saved.selectedId
@@ -797,6 +1238,62 @@ tern.block.define("market", {
 		local text = key.text
 		local ctrl, alt, meta = key.ctrl, key.alt, key.meta
 		local modded = ctrl or alt or meta
+
+		if state.selectOpen then
+			local kind = state.selectOpen
+			if name == "escape" then
+				state.selectOpen = nil
+				state.selectQuery = ""
+				state.selectActive = ""
+				return true
+			elseif name == "enter" then
+				return select_commit(state, kind)
+			elseif name == "up" then
+				select_move(state, kind, -1)
+				return true
+			elseif name == "down" then
+				select_move(state, kind, 1)
+				return true
+			elseif name == "home" then
+				local _, shown = shown_select(state, kind)
+				if shown[1] then
+					state.selectActive = shown[1].value
+				end
+				return true
+			elseif name == "end" then
+				local _, shown = shown_select(state, kind)
+				if shown[#shown] then
+					state.selectActive = shown[#shown].value
+				end
+				return true
+			elseif name == "backspace" then
+				if ctrl or meta then
+					state.selectQuery = ""
+				else
+					state.selectQuery = catalog.drop_last(state.selectQuery or "")
+				end
+				reset_select_active(state, kind)
+				return true
+			elseif name == "paste" then
+				local pasted = string.gsub(tostring(text or ""), "[\r\n]+", " ")
+				if pasted ~= "" then
+					state.selectQuery = catalog.tail((state.selectQuery or "") .. pasted, 80)
+					reset_select_active(state, kind)
+				end
+				return true
+			elseif name == "tab" then
+				state.selectOpen = nil
+				state.selectQuery = ""
+				state.selectActive = ""
+				return true
+			elseif not modded and type(text) == "string" and text ~= "" then
+				local typed = string.gsub(text, "[\r\n]+", " ")
+				state.selectQuery = catalog.tail((state.selectQuery or "") .. typed, 80)
+				reset_select_active(state, kind)
+				return true
+			end
+			return true
+		end
 
 		if name == "up" then
 			return move_selection(state, -1)
@@ -906,6 +1403,9 @@ tern.block.define("market", {
 			if state.pendingRemoval then
 				state.pendingRemoval = nil
 				return true
+			elseif has_active_filters(state) then
+				clear_filters(state, cx)
+				return true
 			end
 			return false
 		end
@@ -957,6 +1457,28 @@ tern.block.define("market", {
 		elseif ev.ev == "focus" and ev.id == QUERY_ID then
 			focus_search(state, cx)
 			return
+		elseif ev.ev == "toggle" and (ev.id == "main.toolbar.category" or ev.id == "main.toolbar.source") then
+			local kind = if ev.id == "main.toolbar.category" then "category" else "source"
+			if ev.open then
+				state.selectOpen = kind
+				state.selectQuery = ""
+				state.selectActive = if kind == "category" then category_value(state) else source_value(state)
+			elseif state.selectOpen == kind then
+				state.selectOpen = nil
+				state.selectQuery = ""
+				state.selectActive = ""
+			end
+			if state.searchFocused then
+				blur_search(state, cx)
+			end
+			return
+		elseif ev.ev == "change" and (ev.id == "main.toolbar.category" or ev.id == "main.toolbar.source") then
+			local kind = if ev.id == "main.toolbar.category" then "category" else "source"
+			set_filter_value(state, kind, ev.value)
+			if state.searchFocused then
+				blur_search(state, cx)
+			end
+			return
 		end
 
 		if ev.ev ~= "action" then
@@ -965,6 +1487,8 @@ tern.block.define("market", {
 		local act = ev.act
 		if act == "clear" then
 			state.query = ""
+		elseif act == "clear-filters" then
+			clear_filters(state, cx)
 		elseif act == "refresh" or act == "retry" then
 			if act == "retry" then
 				state.message = nil
@@ -1003,6 +1527,8 @@ tern.block.define("market", {
 		return {
 			query = state.query,
 			filter = state.filter,
+			category = state.category,
+			source = state.source,
 			selectedId = state.selectedId,
 			show_log = state.show_log,
 			message = state.message,

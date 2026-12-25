@@ -34,7 +34,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `agent-panel` | 左侧停靠栏多智能体面板 |
 | `deepseek-usage` | DeepSeek 余额与今日用量小组件 |
 | `file-open` | 默认在新标签页打开文件 |
-| `marketplace` | Awesome Tern 插件市场 |
+| `marketplace` | Awesome Tern 插件市场，支持按类型/分类/来源筛选与搜索 |
 | `omp-commands` | 左侧「执行命令」面板（含任务清单与任务标签） |
 | `omp-new-session` | 在发送按钮旁「新会话」按钮，fork 当前会话 |
 | `omp-sessions` | 标签栏「历史」入口，恢复最近 omp 会话 |
