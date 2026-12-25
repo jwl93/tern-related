@@ -47,6 +47,18 @@ local function fmt_took(ms: any): string
 	return string.format("%dm%02ds", s // 60, s % 60)
 end
 
+local function fmt_at(ms: any, now: number): string
+	local n = tonumber(ms)
+	if n == nil or n <= 0 then
+		return ""
+	end
+	local secs = math.floor(n / 1000)
+	if os.date("%Y-%m-%d", secs) == os.date("%Y-%m-%d", now) then
+		return os.date("%H:%M:%S", secs)
+	end
+	return os.date("%m-%d %H:%M", secs)
+end
+
 local function is_command(tool: any): boolean
 	if type(tool) ~= "table" then
 		return false
@@ -96,7 +108,7 @@ local function push(model)
 		tostring(model.total or 0),
 	}
 	for _, row in ipairs(model.rows or {}) do
-		parts[#parts + 1] = (row.tone or "") .. "\t" .. (row.text or "") .. "\t" .. (row.took or "")
+		parts[#parts + 1] = (row.tone or "") .. "\t" .. (row.at or "") .. "\t" .. (row.text or "") .. "\t" .. (row.took or "")
 	end
 	local sig = table.concat(parts, "\n")
 	if sig == last_sig then
@@ -170,11 +182,13 @@ local function build(agent, cx)
 	end
 	local rows = {}
 	local first = math.max(1, #commands - MAX_ROWS + 1)
-	for i = first, #commands do
+	local now = os.time()
+	for i = #commands, first, -1 do
 		local tool = commands[i]
 		rows[#rows + 1] = {
 			text = describe(tool),
 			tone = tone(tool.status),
+			at = fmt_at(tool.at, now),
 			took = fmt_took(if tool.took ~= nil then tool.took else tool.age),
 		}
 	end

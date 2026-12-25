@@ -110,6 +110,15 @@
 	font-size: 11px;
 }
 
+.hud-at {
+	flex: none;
+	font-size: 10px;
+	line-height: 1.7;
+	color: var(--t4, #7a808a);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
 .hud-cmd {
 	flex: 1;
 	min-width: 0;
