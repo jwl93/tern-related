@@ -1,7 +1,20 @@
 /*
  * Left-align omp chat content instead of centering the Reader / Spine measure
- * in the pane. Plugin block screens live under .tv-cover and are left alone.
+ * in the pane, and let the transcript/composer span the pane width instead of
+ * Tern's 880px / 920px column. Plugin block screens live under .tv-cover and
+ * are left alone.
  */
+
+/* Full width: same variables Tern sets for its built-in "Chat width: Full". */
+.sf-region.sf-chat-reader:not(.tv-cover *) {
+	--rd-measure: 100% !important;
+	--rd-composer: max(calc(100% - 144px), 736px) !important;
+}
+
+.sf-region.sf-chat-spine:not(.tv-cover *) {
+	--sp-col: 100% !important;
+	--sp-measure: none !important;
+}
 
 /* Reader: transcript */
 .sf-region.sf-chat-reader.sf-main:not(.tv-cover *) {
