@@ -116,9 +116,33 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
 	font-size: 10.5px;
 	color: var(--t4, #7a808a);
 	font-variant-numeric: tabular-nums;
+}
+
+.thk-at {
+	flex: none;
+	font-size: 10px;
+	color: var(--t4, #7a808a);
+	white-space: nowrap;
+}
+
+.thk-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.thk-took {
+	flex: none;
+	margin-left: auto;
+	font-size: 10px;
+	color: var(--t4, #7a808a);
+	white-space: nowrap;
 }
 
 .thk-dot {
@@ -129,7 +153,8 @@
 	background: var(--t4, #7a808a);
 }
 
-.thk-step.live .thk-step-head {
+.thk-step.live .thk-label,
+.thk-step.live .thk-took {
 	color: var(--accent, #6ea8fe);
 }
 

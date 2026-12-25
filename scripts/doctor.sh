@@ -80,6 +80,15 @@ if [[ -n "$OMP_BIN" && -x "$OMP_BIN" && -n "$OMP_AGENT_DIR" ]]; then
 			ok "omp title prompt: Chinese title rules match"
 		fi
 	fi
+	if [[ -f "$ROOT/config/AGENTS.md" ]]; then
+		if [[ ! -f "$OMP_AGENT_DIR/AGENTS.md" ]]; then
+			fail "omp user AGENTS.md missing: $OMP_AGENT_DIR/AGENTS.md (run deploy.sh)"
+		elif ! cmp -s "$ROOT/config/AGENTS.md" "$OMP_AGENT_DIR/AGENTS.md"; then
+			fail "omp user AGENTS.md differs: $OMP_AGENT_DIR/AGENTS.md (run deploy.sh)"
+		else
+			ok "omp user AGENTS.md: Chinese thinking rules match"
+		fi
+	fi
 fi
 
 if command -v ssh >/dev/null 2>&1; then

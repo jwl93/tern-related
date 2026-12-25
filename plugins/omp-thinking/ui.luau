@@ -1,7 +1,8 @@
 --!nonstrict
 -- UI entry for the left-docked thinking panel. Receives serializable models
 -- from window.luau: a header with live state and up to four recent thinking
--- steps of the focused omp chat's current turn.
+-- steps of the focused omp chat's current turn, newest first with start time
+-- and duration.
 
 local MAX_STEPS = 4
 
@@ -30,12 +31,15 @@ local function build(ui)
 		ui.classes(row .. "-head", "thk-step-head")
 		ui.el(row .. "-dot", row .. "-head", "span")
 		ui.classes(row .. "-dot", "thk-dot")
+		ui.el(row .. "-at", row .. "-head", "span")
+		ui.classes(row .. "-at", "thk-at")
 		ui.el(row .. "-label", row .. "-head", "span")
 		ui.classes(row .. "-label", "thk-label")
+		ui.el(row .. "-took", row .. "-head", "span")
+		ui.classes(row .. "-took", "thk-took")
 		ui.el(row .. "-text", row, "div")
 		ui.classes(row .. "-text", "thk-step-text")
 	end
-	pcall(ui.follow, "body")
 end
 
 local function apply(ui, model)
@@ -57,11 +61,15 @@ local function apply(ui, model)
 		if type(step) == "table" then
 			local live = step.live == true
 			ui.classes(key, if live then "thk-step live" else "thk-step")
+			ui.text(key .. "-at", tostring(step.at or ""))
 			ui.text(key .. "-label", tostring(step.label or ""))
+			ui.text(key .. "-took", tostring(step.took or ""))
 			ui.text(key .. "-text", tostring(step.text or ""))
 		else
 			ui.classes(key, "thk-step hidden")
+			ui.text(key .. "-at", "")
 			ui.text(key .. "-label", "")
+			ui.text(key .. "-took", "")
 			ui.text(key .. "-text", "")
 		end
 	end

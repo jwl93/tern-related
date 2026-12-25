@@ -67,6 +67,7 @@ echo "Installed themes: dark-tern-hud.css, light-tern-hud.css"
 
 OMP_PATCH="$ROOT/config/omp.patch"
 OMP_TITLE="$ROOT/config/TITLE_SYSTEM.md"
+OMP_AGENTS="$ROOT/config/AGENTS.md"
 if [[ -n "$OMP_BIN" && -x "$OMP_BIN" ]]; then
 	OMP_AGENT_DIR="$("$OMP_BIN" config path 2>/dev/null | tr -d '\r\n' || true)"
 	if [[ -z "$OMP_AGENT_DIR" ]]; then
@@ -101,8 +102,17 @@ if [[ -n "$OMP_BIN" && -x "$OMP_BIN" ]]; then
 		cp "$OMP_TITLE" "$OMP_AGENT_DIR/TITLE_SYSTEM.md"
 		echo "Installed omp title prompt: $OMP_AGENT_DIR/TITLE_SYSTEM.md"
 	fi
+	if [[ -f "$OMP_AGENTS" ]]; then
+		if [[ -f "$OMP_AGENT_DIR/AGENTS.md" ]] && ! cmp -s "$OMP_AGENTS" "$OMP_AGENT_DIR/AGENTS.md"; then
+			agents_backup="$OMP_AGENT_DIR/AGENTS.md.bak.$(date +%Y%m%d-%H%M%S)"
+			cp -p "$OMP_AGENT_DIR/AGENTS.md" "$agents_backup"
+			echo "Backed up omp user AGENTS.md to $agents_backup"
+		fi
+		cp "$OMP_AGENTS" "$OMP_AGENT_DIR/AGENTS.md"
+		echo "Installed omp user AGENTS.md: $OMP_AGENT_DIR/AGENTS.md"
+	fi
 else
-	echo "warning: omp not found; skipped omp settings and TITLE_SYSTEM.md (set OMP_BIN=/path/to/omp)." >&2
+	echo "warning: omp not found; skipped omp settings, TITLE_SYSTEM.md and user AGENTS.md (set OMP_BIN=/path/to/omp)." >&2
 fi
 
 cat <<EOF

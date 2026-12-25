@@ -1,6 +1,7 @@
 # Portable omp settings applied with `omp config set` by scripts/deploy.sh.
 # Machine-local keys (shellPath, modelRoles, setupVersion, ...) are left alone.
 hideThinkingBlock=false
+defaultThinkingLevel=max
 display.toolActivity=hidden
 composer.predictions=false
 recap.enabled=false

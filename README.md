@@ -31,7 +31,7 @@ cd ~/code/tern-related
 | `plugins/omp-commands/` | 左侧停靠栏面板（可点击标题栏收起）：位于多智能体面板正下方，显示当前 omp 会话最近 10 条执行命令（最新的在最上面）、开始时间与耗时，命令可换行显示完整；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏 |
 | `plugins/omp-new-session/` | 聚焦 omp 输入框时在发送按钮旁显示「新会话」按钮；点击后用 `omp --fork` 分叉当前会话到新的 omp 标签页并发送当前草稿（新会话继承原上下文），清空原草稿，不影响当前会话 |
 | `plugins/omp-sessions/` | 标签栏左侧「↺ 历史」入口：弹窗列出最近的 omp 会话（标题、项目、时间），点击已关闭的会话在新标签页用 `omp --resume` 恢复，已打开的会话直接切换；Esc 或点击外部关闭 |
-| `plugins/omp-thinking/` | 左侧停靠栏「思考」面板（位于多智能体面板下方、omp 命令面板上方，可点击标题栏折叠）：实时显示聚焦 omp 会话本轮最近 4 段思考过程（流式、自动滚动）；聊天流里隐藏思考块 |
+| `plugins/omp-thinking/` | 左侧停靠栏「思考」面板（位于多智能体面板下方、omp 命令面板上方，可点击标题栏折叠）：按最新在前倒序显示聚焦 omp 会话本轮最近 4 段思考过程（流式，带开始时间与耗时）；聊天流里隐藏思考块 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
 | `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧（240px），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
@@ -39,6 +39,7 @@ cd ~/code/tern-related
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
 | `config/TITLE_SYSTEM.md` | omp 会话自动标题的中文规则（全局），项目可用 `<项目>/.omp/TITLE_SYSTEM.md` 覆盖 |
+| `config/AGENTS.md` | 安装为 `~/.omp/agent/AGENTS.md`（omp 用户级上下文指令）：要求内部思考统一用简体中文（技术词/命令/代码保留原文） |
 | `scripts/deploy.sh` | 一键部署 |
 | `scripts/doctor.sh` | 检查插件/主题/设置/omp 设置/标题规则/依赖是否就绪 |
 | `scripts/merge_settings.py` | 设置合并（也供 `--check` 校验） |
@@ -51,12 +52,13 @@ cd ~/code/tern-related
 | 键 | 值 | 作用 |
 | --- | --- | --- |
 | `hideThinkingBlock` | `false` | 思考块发送给 Tern，由 `plugins/omp-thinking/` 在左侧「思考」面板展示，聊天流里由插件样式隐藏 |
+| `defaultThinkingLevel` | `max` | 新 omp 会话默认使用最高思考强度（配合 `thinkingBudgets.max`） |
 | `display.toolActivity` | `hidden` | 聊天流不渲染工具/命令卡片，改由 `plugins/omp-commands/` 左侧停靠栏面板展示最近 10 条命令 |
 | `composer.predictions` | `false` | 每轮结束不再额外发一次全上下文预测请求 |
 | `recap.enabled` | `false` | 空闲后不生成 LLM 摘要卡片 |
 | `computer.enabled` | `true` | 启用 Eval `computer` 桌面控制 prelude（截图、键鼠、无障碍）；当前 `tools.approvalMode` 为 yolo 时键鼠操作不会弹确认，注意只在可信任务中使用 |
 
-`config/TITLE_SYSTEM.md` 要求自动会话标题用简体中文、3–10 字概括主题。它只覆盖自动标题提示词，不影响 `SYSTEM.md` / `APPEND_SYSTEM.md`；新会话生效。
+`config/TITLE_SYSTEM.md` 要求自动会话标题用简体中文、3–10 字概括主题。它只覆盖自动标题提示词，不影响 `SYSTEM.md` / `APPEND_SYSTEM.md`；新会话生效。`config/AGENTS.md` 由 `deploy.sh` 安装为 `~/.omp/agent/AGENTS.md`（用户级上下文指令），要求内部思考统一使用简体中文（技术词、路径、命令和代码保留原文），最终回复语言不变。Tern 启动 omp 时会自带 `--append-system-prompt`，会跳过 `APPEND_SYSTEM.md`，所以全局思考规则放在用户级 `AGENTS.md` 里。
 
 ## 前置条件
 
