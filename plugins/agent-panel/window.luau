@@ -27,21 +27,21 @@ local field_epoch = 0
 -- the command HUD directly below it. The main border shifts the whole stage
 -- (Files pane included) right, so Tern lays its splits out beside the dock.
 pcall(tern.css, "dock", [[
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
-html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) #panel,
+html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) #panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
 	box-sizing: border-box !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage {
+html:has(nav.ft.on) #panel > .tn-stage {
 	margin-left: 0 !important;
 	right: var(--tern-files-w, 240px) !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on {
+html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on {
 	left: 100% !important;
 	right: auto !important;
 	width: var(--tern-files-w, 240px) !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on > .ft-grip {
+html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on > .ft-grip {
 	display: none !important;
 }
 .plugin-mount[data-plugin="agent-panel"] .ap-fgrip {

@@ -48,21 +48,21 @@ local todo_seq = 0
 -- Share the left dock column with the multi-agent panel: the main border
 -- shifts the stage (Files pane included) right so the dock never covers it.
 pcall(tern.css, "dock", [[
-html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) main#panel,
-html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) main#panel {
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) #panel,
+html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) #panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
 	box-sizing: border-box !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage {
+html:has(nav.ft.on) #panel > .tn-stage {
 	margin-left: 0 !important;
 	right: var(--tern-files-w, 240px) !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on {
+html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on {
 	left: 100% !important;
 	right: auto !important;
 	width: var(--tern-files-w, 240px) !important;
 }
-html:has(nav.ft.on) main#panel > .tn-stage > nav.ft.on > .ft-grip {
+html:has(nav.ft.on) #panel > .tn-stage > nav.ft.on > .ft-grip {
 	display: none !important;
 }
 html:has(nav.ft.on) footer#widgetbar {

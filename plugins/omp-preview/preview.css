@@ -32,3 +32,28 @@
 	margin-left: 0 !important;
 	margin-right: auto !important;
 }
+
+/*
+ * The agent-panel dock column sits over the left edge of the session stage
+ * (Tern positions .tn-stage inline, so the dock plugin's #panel border does
+ * not move the stage). Reserve the dock width inside the chat surface so the
+ * left-aligned transcript and composer clear it.
+ */
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden))
+	.sf-region.sf-chat-reader.sf-main:not(.tv-cover *) {
+	padding-left: calc(var(--tern-dock-panel, 400px) + 16px) !important;
+	box-sizing: border-box !important;
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden))
+	.sf-region.sf-chat-spine.sf-main:not(.tv-cover *) {
+	margin-left: calc(var(--tern-dock-panel, 400px) + 16px) !important;
+}
+
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden))
+	.sf-region.sf-chat-reader.sf-dock:not(.tv-cover *),
+html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden))
+	.sf-region.sf-chat-spine.sf-dock:not(.tv-cover *) {
+	padding-left: var(--tern-dock-panel, 400px) !important;
+	box-sizing: border-box !important;
+}
