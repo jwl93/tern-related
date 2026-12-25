@@ -2,7 +2,8 @@
 
 Docked left sidebar panel that lists the coding agents of the current tab with
 their live state and latest reply, and starts, switches, interrupts or closes
-them; it hides itself on file-only tabs.
+them; it hides itself on tabs without agents when the focused block is not a
+terminal (files, plugin blocks such as the marketplace, browser and so on).
 
 ## Install
 
@@ -16,7 +17,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/agent-panel
 
 ## 显示什么
 
-面板挂在窗口左侧的停靠列上（`overlay.panel`，`left: 12px`，宽度 400px），omp 命令面板紧贴在它下方；主区域左侧让出这一列。焦点在文件视图且该标签没有智能体时，面板与左侧停靠列自动隐藏，编辑区占满（仅右侧保留 Files）；切回智能体标签后自动恢复。Files 文件窗格固定在窗口最右侧（默认宽 240px，可拖动调整），会话分屏排在左侧停靠栏和右侧 Files 之间，不会跑到面板或 Files 下面。
+面板挂在窗口左侧的停靠列上（`overlay.panel`，`left: 12px`，宽度 400px），omp 命令面板紧贴在它下方；主区域左侧让出这一列。焦点在非终端视图且该标签没有智能体时（文件、插件市场等插件块、浏览器等），面板与左侧停靠列自动隐藏，内容区占满（仅右侧保留 Files）；切回智能体或终端标签后自动恢复。Files 文件窗格固定在窗口最右侧（默认宽 240px，可拖动调整），会话分屏排在左侧停靠栏和右侧 Files 之间，不会跑到面板或 Files 下面。
 - 点击面板头部可收起成一行，状态记在插件 `kv`。
 - 拖拽面板底部握柄调整高度，拖拽右缘握柄调整整个停靠列宽度（三个面板同步）；高度/宽度变化记在插件 `kv`，双击握柄恢复默认。
 - 拖拽右侧 Files 文件列表左缘的竖向握柄调整文件列表宽度（160–640px），双击握柄恢复默认 240px；宽度记在插件 `kv`。

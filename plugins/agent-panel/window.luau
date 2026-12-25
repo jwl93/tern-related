@@ -365,9 +365,13 @@ local function build_model(cx): any
 		project = if tab_title ~= "" then tab_title else "智能体"
 	end
 	local path_line = if cwd ~= "" then cwd elseif tab_title ~= "" then tab_title else ""
-	-- A tab showing a file (no agent panes) has nothing to manage: hide the
-	-- panel so the editor gets the whole width back.
-	local hidden = #agents == 0 and focused_kind == "file"
+	-- A tab showing no agent panes and focused outside a terminal (a file,
+	-- plugin block such as the marketplace, browser and so on) has nothing to
+	-- manage: hide the panel so the block gets the whole width back.
+	local hidden = #agents == 0
+		and focused_kind ~= ""
+		and focused_kind ~= "terminal"
+		and focused_kind ~= "agent"
 	return {
 		hidden = hidden,
 		collapsed = collapsed,
