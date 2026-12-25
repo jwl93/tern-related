@@ -28,7 +28,7 @@ cd ~/code/tern-related
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |
-| `plugins/omp-commands/` | 右上角固定悬浮面板：显示当前 omp 会话最近 10 条执行命令与耗时，命令可换行显示完整 |
+| `plugins/omp-commands/` | 左下角固定悬浮面板（可点击标题栏收起）：显示当前 omp 会话最近 10 条执行命令与耗时，命令可换行显示完整 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
 | `plugins/agent-panel/` | 左侧多智能体维护面板：按当前标签列出项目里的智能体，查看状态与回复、启动新智能体、发送跟进、中断或关闭 |

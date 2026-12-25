@@ -10,6 +10,15 @@ local TRANSCRIPT_LAST = 60
 
 local mounted = false
 local last_sig = ""
+local collapsed = tern.kv.get("collapsed") == true
+local on_event: any
+
+-- Keep the HUD clear of the Files pane when it is open beside the stage.
+pcall(tern.css, "position", [[
+html:has(nav.ft.on) .plugin-mount[data-plugin="omp-commands"][data-ui="panel"] {
+	left: 352px !important;
+}
+]])
 
 local function one_line(s: string): string
 	local text = string.gsub(s, "[%s\r\n\t]+", " ")
@@ -75,13 +84,14 @@ local function tone(status: any): string
 end
 
 local function empty_model()
-	return { visible = false, state = "", rows = tern.json.array({}), total = 0 }
+	return { visible = false, state = "", rows = tern.json.array({}), total = 0, collapsed = collapsed }
 end
 
 local function push(model)
 	-- Build a stable signature so unchanged polls do not reach the UI.
 	local parts: { string } = {
 		if model.visible then "1" else "0",
+		if model.collapsed then "1" else "0",
 		tostring(model.state or ""),
 		tostring(model.total or 0),
 	}
@@ -98,6 +108,11 @@ local function push(model)
 			ui = "panel",
 			slot = "overlay.panel",
 			model = model,
+			event = function(ev, cx)
+				if on_event then
+					on_event(ev, cx)
+				end
+			end,
 		})
 		mounted = ok
 		return
@@ -108,6 +123,11 @@ local function push(model)
 			ui = "panel",
 			slot = "overlay.panel",
 			model = model,
+			event = function(ev, cx)
+				if on_event then
+					on_event(ev, cx)
+				end
+			end,
 		})
 	end
 end
@@ -160,6 +180,7 @@ local function build(agent, cx)
 	end
 	return {
 		visible = true,
+		collapsed = collapsed,
 		state = tostring(agent.state or ""),
 		rows = tern.json.array(rows),
 		total = #commands,
@@ -182,6 +203,17 @@ local function guarded_update(cx)
 	local ok, err = pcall(update, cx)
 	if not ok then
 		tern.log.warn("omp-commands: " .. tostring(err))
+	end
+end
+
+on_event = function(ev, cx)
+	if type(ev) ~= "table" or ev.ev ~= "click" then
+		return
+	end
+	if tostring(ev.key or "") == "head" then
+		collapsed = not collapsed
+		tern.kv.set("collapsed", collapsed)
+		guarded_update(cx)
 	end
 end
 

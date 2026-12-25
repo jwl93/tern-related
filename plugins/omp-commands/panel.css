@@ -1,19 +1,22 @@
-/* Floating command HUD, top-right over the stage. Tern scopes entry styles to
-   .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
-/* Tern anchors overlay.panel 10px under the top bar; move the mount itself
-   down so the window/pane open-close controls above it stay clickable (a gap
-   inside the mount would still swallow clicks on the controls). */
+/* Floating command HUD, bottom-left over the stage, under the agent panel.
+   Tern scopes entry styles to .plugin-mount[data-plugin="omp-commands"][data-ui="panel"]. */
 :scope {
-	margin-top: 44px;
+	position: fixed;
+	top: auto;
+	right: auto;
+	bottom: 56px;
+	left: 12px;
+	width: 400px;
+	max-width: calc(100vw - 24px);
+	zoom: var(--tn-zoom, 1);
 }
 
 .hud {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	width: 560px;
-	max-width: calc(100vw - 64px);
-	max-height: calc(100vh - 244px);
+	width: 100%;
+	max-height: min(420px, calc(100vh - 380px));
 	padding: 8px 10px;
 	border-radius: 10px;
 	background: color-mix(in srgb, var(--bg-4, #1c1d21) 88%, transparent);
@@ -32,11 +35,36 @@
 	display: none;
 }
 
+.hud.collapsed {
+	padding-bottom: 7px;
+}
+
+.hud.collapsed .hud-rows {
+	display: none;
+}
+
 .hud-head {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
+	margin: -3px 0;
+	padding: 3px 0;
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+.hud-toggle {
+	flex: none;
+	width: 12px;
+	text-align: center;
+	font-size: 10px;
+	color: var(--t4, #7a808a);
+}
+
+.hud-head:hover .hud-title,
+.hud-head:hover .hud-toggle {
+	color: var(--t1, #e7e9ec);
 }
 
 .hud-title {

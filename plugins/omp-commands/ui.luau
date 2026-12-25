@@ -24,11 +24,14 @@ local function build(ui)
 
 	ui.el("head", "hud", "div")
 	ui.classes("head", "hud-head")
+	ui.bind("head", "click")
 	ui.el("hud-title", "head", "span")
 	ui.classes("hud-title", "hud-title")
 	ui.text("hud-title", "omp 命令")
 	ui.el("hud-state", "head", "span")
 	ui.classes("hud-state", "hud-state")
+	ui.el("hud-toggle", "head", "span")
+	ui.classes("hud-toggle", "hud-toggle")
 
 	ui.el("rows", "hud", "div")
 	ui.classes("rows", "hud-rows")
@@ -51,11 +54,14 @@ local function apply(ui, model)
 		ui.classes("hud", "hud hidden")
 		return
 	end
-	ui.classes("hud", "hud")
+	local collapsed = model.collapsed == true
+	ui.classes("hud", if collapsed then "hud collapsed" else "hud")
 	local state = if type(model.state) == "string" then model.state else ""
 	local label = STATE_LABEL[state] or state
 	local total = tonumber(model.total) or 0
 	ui.text("hud-state", if label ~= "" then label .. " · " .. tostring(total) .. " 条" else tostring(total) .. " 条")
+	ui.text("hud-toggle", if collapsed then "▸" else "▾")
+	ui.attr("head", "title", if collapsed then "展开 omp 命令面板" else "收起 omp 命令面板")
 
 	local rows = if type(model.rows) == "table" then model.rows else {}
 	for i = 1, MAX_ROWS do
