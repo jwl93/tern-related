@@ -1,0 +1,9 @@
+# Widget bar + hover card smoke test for the quote-watch plugin.
+widgets set quote-watch/market@graph
+# Real work wait so the host half's quote fetch can finish in headless runs.
+run "sleep 2" done
+wait 1200
+shot bar
+widgets card quote-watch/market
+wait 900
+shot card

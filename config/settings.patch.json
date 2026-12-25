@@ -53,6 +53,10 @@
     {
       "id": "remote-servers/servers",
       "style": "text"
+    },
+    {
+      "id": "quote-watch/market",
+      "style": "graph"
     }
   ],
   "surface_fold_work": true,

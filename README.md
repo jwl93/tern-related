@@ -29,6 +29,7 @@ cd ~/code/tern-related
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/omp-commands/` | 右上角固定悬浮面板：显示当前 omp 会话最近 10 条执行命令与耗时，命令可换行显示完整 |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
+| `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
@@ -118,4 +119,4 @@ Windows 上 Tern 没有 load average，`config/settings.patch.json` 的小组件
 2. 运行 `./scripts/deploy.sh` 覆盖安装副本。
 3. 运行 `./scripts/doctor.sh` 确认状态为 `ready` 且版本与仓库一致。
 
-插件行为与快捷键细节见各插件的 `README.md`（`plugins/remote-servers/README.md`、`plugins/marketplace/README.md`）。
+插件行为与快捷键细节见各插件的 `README.md`（`plugins/remote-servers/README.md`、`plugins/marketplace/README.md`、`plugins/quote-watch/README.md`）。

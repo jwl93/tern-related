@@ -1,0 +1,51 @@
+/* Keep the market widget from shifting its neighbours as numbers change:
+   reserve the widest text it shows and right-align the value. */
+#widgetbar .wg[data-widget='quote-watch/market'] .wg-v {
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+#widgetbar .wg[data-widget='quote-watch/market'] .wg-v::before {
+	content: '贵州茅台 1526.75 ▼ -10.00%';
+}
+
+/* Chinese convention: red = up, green = down.
+   The widget sets Tern tones "bad" (up) / "ok" (down) / "muted" (flat). */
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='bad'] .wg-v,
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='bad'] .wg-graph {
+	color: var(--bad);
+}
+
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='ok'] .wg-v,
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='ok'] .wg-graph {
+	color: var(--ok);
+}
+
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='muted'] .wg-v,
+#widgetbar .wg[data-widget='quote-watch/market'][data-tone='muted'] .wg-graph {
+	color: var(--t3);
+}
+
+/* Hover card price row: the window half paints an SVG line as a CSS mask
+   (mask-image + background-color) on this row's value; without it, the
+   block-glyph fallback text in the same row shows instead. */
+#widgetbar .wgc[data-widget='quote-watch/market'] .wgc-plugin-row[data-id='price'] {
+	min-height: 30px;
+	align-items: center;
+}
+
+#widgetbar .wgc[data-widget='quote-watch/market'] .wgc-plugin-row[data-id='price'] .wgc-v {
+	display: block;
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 24px;
+	line-height: 24px;
+	overflow: hidden;
+	background-repeat: no-repeat;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: left center;
+	mask-position: left center;
+	-webkit-mask-size: 100% 100%;
+	mask-size: 100% 100%;
+}

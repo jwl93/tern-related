@@ -1,0 +1,19 @@
+# Stock picker flow: palette command -> prompt -> smartbox search -> pick ->
+# host adds to watchlist -> widget bar switches to the added stock.
+widgets set quote-watch/market@graph
+run "sleep 2" done
+wait 1200
+plugins run plugin.quote-watch.add
+wait 200
+shot prompt
+type "600519"
+wait 100
+shot typed
+key Enter
+run "sleep 2" done
+wait 400
+shot picker
+key Enter
+run "sleep 2" done
+wait 900
+shot added

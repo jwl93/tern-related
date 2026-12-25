@@ -1,0 +1,9 @@
+schema = 1
+id = "quote-watch"
+name = "自选行情"
+version = "0.1.0"
+description = "A股 / 港股 / 美股自选行情：在 Tern 小组件栏一眼看价格、涨跌幅和分时走势。"
+icon = "chart"
+host = "host.luau"
+window = "window.luau"
+styles = ["quotes.css"]
