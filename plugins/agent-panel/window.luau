@@ -11,7 +11,6 @@ local KV_COLLAPSED = "collapsed"
 local mounted = false
 local last_sig = ""
 local collapsed = tern.kv.get(KV_COLLAPSED) == true
-local drafts: { [number]: string } = {}
 local new_draft = ""
 local finished: { [number]: string } = {}
 local tasks: { [number]: string } = {}
@@ -109,29 +108,6 @@ local function pane_title(cx, pane: number): string
 	return title
 end
 
-local function task_of(cx, pane: number): string
-	local cached = tasks[pane]
-	if cached ~= nil then
-		return cached
-	end
-	local task = ""
-	local ok, messages = pcall(function()
-		return cx.agents:transcript(pane, { last = 12 })
-	end)
-	if ok and type(messages) == "table" then
-		for _, msg in ipairs(messages) do
-			if type(msg) == "table" and msg.role == "user" then
-				task = one_line(msg.text, 64)
-				if task ~= "" then
-					break
-				end
-			end
-		end
-	end
-	tasks[pane] = task
-	return task
-end
-
 local function status_of(state: string, unread_result: string?): (string, string)
 	if state == "working" then
 		return "工作中", "run"
@@ -178,7 +154,7 @@ local function build_model(cx): any
 					local state = tostring(a.state or "idle")
 					local unread_result = finished[pane]
 					local label, tone = status_of(state, unread_result)
-					local task = task_of(cx, pane)
+					local task = tasks[pane] or ""
 					local title = pane_title(cx, pane)
 					local name = if task ~= "" then task elseif title ~= "" then title else tostring(a.command or "omp")
 					local preview = one_line(a.last_message, 200)
@@ -226,8 +202,6 @@ local function build_model(cx): any
 						meta = table.concat(tooltip_parts, " · "),
 						unread = unread_result ~= nil,
 						active = focused_pane == pane,
-						draft = drafts[pane] or "",
-						can_reply = state ~= "exited",
 						interruptible = state == "working",
 					}
 				end
@@ -242,11 +216,6 @@ local function build_model(cx): any
 	for pane in pairs(finished) do
 		if not seen[pane] then
 			finished[pane] = nil
-		end
-	end
-	for pane in pairs(drafts) do
-		if not seen[pane] then
-			drafts[pane] = nil
 		end
 	end
 	for pane in pairs(tasks) do
@@ -296,9 +265,7 @@ local function signature(model: any): string
 			tostring(a.meta or ""),
 			if a.unread then "1" else "0",
 			if a.active then "1" else "0",
-			if a.can_reply then "1" else "0",
 			if a.interruptible then "1" else "0",
-			tostring(a.draft or ""),
 		}, "\t")
 	end
 	return table.concat(parts, "\n")
@@ -406,38 +373,6 @@ local function start_agent(cx: any)
 	refresh_soon()
 end
 
-local function send_followup(cx: any, pane: number)
-	local text = trim(drafts[pane] or "")
-	if text == "" then
-		return
-	end
-	local ok, res = pcall(function()
-		return cx.agents:try_ask(pane, text)
-	end)
-	if not ok then
-		toast(cx, "error", "发送失败", one_line(tostring(res), 120))
-		refresh(cx)
-		return
-	end
-	local status = if type(res) == "table" then tostring(res.status or "") else ""
-	if status == "accepted" or status == "queued" then
-		drafts[pane] = ""
-		finished[pane] = nil
-		if status == "queued" then
-			toast(cx, "info", "已加入队列", "智能体完成当前轮次后会收到")
-		end
-		refresh_soon()
-		return
-	elseif status == "busy" then
-		toast(cx, "warning", "该智能体正在处理上一轮任务", "等它完成后再发送")
-	elseif status == "exited" then
-		toast(cx, "warning", "该智能体已结束", "请在面板里启动一个新的智能体")
-	else
-		toast(cx, "warning", "发送状态：" .. (status ~= "" and status or "未知"))
-	end
-	refresh(cx)
-end
-
 local function open_agent(cx: any, pane: number)
 	finished[pane] = nil
 	pcall(function()
@@ -454,22 +389,13 @@ on_event = function(ev: any, cx: any)
 	local kind = tostring(ev.ev or "")
 	local value = ev.value
 	if kind == "input" then
-		local pane = tonumber(string.match(key, "^a(%d+)%-input$"))
-		if pane ~= nil then
-			drafts[pane] = tostring(value or "")
-		elseif key == "new-input" then
+		if key == "new-input" then
 			new_draft = tostring(value or "")
 		end
 		return
 	end
 	if kind == "submit" then
-		local pane = tonumber(string.match(key, "^a(%d+)%-input$"))
-		if pane ~= nil then
-			if type(value) == "string" then
-				drafts[pane] = value
-			end
-			send_followup(cx, pane)
-		elseif key == "new-input" then
+		if key == "new-input" then
 			if type(value) == "string" then
 				new_draft = value
 			end
@@ -484,7 +410,6 @@ on_event = function(ev: any, cx: any)
 				cx.agents:stop(pane)
 			end)
 			if ok then
-				drafts[pane] = nil
 				finished[pane] = nil
 				tasks[pane] = nil
 			else
@@ -515,10 +440,6 @@ on_event = function(ev: any, cx: any)
 				cx.agents:interrupt(pane)
 			end)
 			refresh(cx)
-			return
-		end
-		if act == "send" then
-			send_followup(cx, pane)
 			return
 		end
 		if act == "main" or act == "preview" then
@@ -586,7 +507,6 @@ tern.on("agent_finished", function(ev, cx)
 				end
 			else
 				finished[pane] = nil
-				drafts[pane] = nil
 				tasks[pane] = nil
 			end
 		end

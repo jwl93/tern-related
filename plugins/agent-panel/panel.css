@@ -265,14 +265,6 @@
 	color: var(--t2, #b8bcc4);
 }
 
-.ap-a-reply {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	min-width: 0;
-	margin-top: 1px;
-}
-
 .ap-input {
 	flex: 1 1 auto;
 	min-width: 0;
@@ -303,7 +295,7 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	height: 24px;
+	height: 28px;
 	padding: 0 9px;
 	border-radius: 6px;
 	font-size: 11.5px;

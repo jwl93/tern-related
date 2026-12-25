@@ -21,21 +21,6 @@ local function build_new(ui)
 	ui.bind("new-send", "click")
 end
 
-local function build_reply(ui, r)
-	ui.el(r .. "-reply", r, "div")
-	ui.classes(r .. "-reply", "ap-a-reply")
-	ui.el(r .. "-input", r .. "-reply", "input")
-	ui.classes(r .. "-input", "ap-input")
-	ui.attr(r .. "-input", "placeholder", "跟进指令，回车发送…")
-	ui.attr(r .. "-input", "aria-label", "给该智能体发送跟进指令")
-	ui.bind(r .. "-input", "input")
-	ui.bind(r .. "-input", "submit")
-	ui.el(r .. "-send", r .. "-reply", "div")
-	ui.classes(r .. "-send", "ap-btn ap-send")
-	ui.text(r .. "-send", "发送")
-	ui.bind(r .. "-send", "click")
-end
-
 local function build(ui)
 	ui.el("root", "", "div")
 	ui.classes("root", "ap-panel")
@@ -107,8 +92,6 @@ local function create_row(ui, pane)
 	ui.el(r .. "-preview", r, "div")
 	ui.classes(r .. "-preview", "ap-a-preview")
 	ui.bind(r .. "-preview", "click")
-
-	build_reply(ui, r)
 	return r
 end
 
@@ -192,14 +175,6 @@ local function apply(ui, model)
 				r .. "-interrupt",
 				if a.interruptible then "ap-mini ap-interrupt" else "ap-mini ap-interrupt hidden"
 			)
-			if force_fields and tostring(a.draft or "") == "" then
-				ui.remove(r .. "-reply")
-				current[r .. "-input"] = nil
-				build_reply(ui, r)
-			end
-			ui.classes(r .. "-reply", if a.can_reply then "ap-a-reply" else "ap-a-reply hidden")
-			local draft = tostring(a.draft or "")
-			sync_field(ui, r .. "-input", draft, force_fields and draft == "")
 		end
 	end
 	for pane, r in pairs(rows) do
