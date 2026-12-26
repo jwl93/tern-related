@@ -1,0 +1,94 @@
+/* Keep filter controls on the toolbar baseline and long selected labels compact. */
+[data-surface="plugin.skill-market.market"] .sf-tabs.seg {
+  align-self: center;
+  margin-left: 0;
+  margin-right: 0;
+}
+[data-surface="plugin.skill-market.market"] .sf-select .sf-select-v {
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Master-detail page: a compact list beside the selected skill's card. */
+[data-role="market-page"] {
+  container-type: inline-size;
+}
+[data-role="market-header"] {
+  padding-bottom: 2px;
+}
+[data-role="market-header"] .sf-t-strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+[data-role="market-content"] {
+  flex: 1 1 auto;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+[data-role="market-list-pane"] {
+  min-width: 0;
+  min-height: 0;
+}
+[data-role="market-list-pane"] .sf-list {
+  height: 100%;
+  max-height: none !important;
+  min-height: 0;
+}
+[data-role="market-detail-pane"] {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+[data-role="market-detail-pane"] .sf-card {
+  min-width: 0;
+}
+
+/* One-line rows keep the list dense and scannable. */
+[data-surface="plugin.skill-market.market"] .sf-item {
+  min-height: 42px;
+}
+[data-surface="plugin.skill-market.market"] .sf-item-label {
+  max-width: 38ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+[data-surface="plugin.skill-market.market"] .sf-item-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-surface="plugin.skill-market.market"] .sf-item-value {
+  flex: none;
+  white-space: nowrap;
+}
+
+@container (max-width: 760px) {
+  [data-role="market-content"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  [data-role="market-list-pane"],
+  [data-role="market-detail-pane"] {
+    width: 100%;
+    max-width: none !important;
+    flex: none !important;
+  }
+  [data-role="market-detail-pane"] {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  [data-role="market-list-pane"] .sf-list {
+    height: auto;
+    max-height: 52vh !important;
+  }
+}

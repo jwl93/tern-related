@@ -1,0 +1,14 @@
+schema = 1
+id = "skill-market"
+name = "Skill Marketplace"
+version = "0.1.0"
+description = "Search, install, update, and remove agent skills from SkillHub."
+icon = "sparkle"
+host = "host.luau"
+window = "window.luau"
+styles = ["skill-market.css"]
+
+[[blocks]]
+id = "market"
+title = "技能市场"
+icon = "sparkle"

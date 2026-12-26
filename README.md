@@ -35,6 +35,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `deepseek-usage` | DeepSeek 余额、今日用量与计费高峰/低谷小组件 |
 | `file-open` | 默认在新标签页打开文件 |
 | `marketplace` | Awesome Tern 插件市场，支持按类型/分类/来源筛选与搜索 |
+| `skill-market` | SkillHub 技能市场，支持远程搜索、安装/更新/卸载 agent 技能 |
 | `omp-commands` | 左侧「执行命令」面板（含任务清单与任务标签） |
 | `omp-new-session` | 在发送按钮旁「新会话」按钮，fork 当前会话 |
 | `omp-sessions` | 标签栏「历史」入口，恢复最近 omp 会话 |
@@ -50,6 +51,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | --- | --- |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；显示官方计费时段（高峰/低谷）、切换时间与规则；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
+| `plugins/skill-market/` | SkillHub（腾讯国内技能镜像）技能市场：远程搜索、分类/来源/认证筛选、查看下载/收藏/作者/版本、zip 安装/更新/卸载到 `~/.agents/skills`，安装前提示脚本风险 |
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |
 | `plugins/omp-commands/` | 左侧停靠栏「执行命令」面板（可点击标题栏收起，位于思考面板下方）：显示当前 omp 会话最近 10 条执行命令（最新在上，带开始时间、耗时与所属任务标签）；若会话有 todo 任务清单，顶部显示各阶段/任务进度（完成、进行中、待办）；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏；占满剩余高度，底部握柄可拖拽调整高度（双击恢复默认） |
 | `plugins/omp-new-session/` | 聚焦 omp 输入框时在发送按钮旁显示「新会话」按钮；点击后用 `omp --fork` 分叉当前会话到新的 omp 标签页并发送当前草稿（新会话继承原上下文），清空原草稿，不影响当前会话 |
@@ -64,7 +66,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `config/settings.patch.json` | 主题、小组件列表（macOS/Linux 的 `load` 在 Windows 上替换为 `gpu`）、折叠、LSP 与 composer 偏好 |
 | `config/omp.patch` | omp 便携设置（见下方“omp 便携设置”），由 `deploy.sh` 用 `omp config set` 应用 |
 | `config/TITLE_SYSTEM.md` | omp 会话自动标题的中文规则（全局），项目可用 `<项目>/.omp/TITLE_SYSTEM.md` 覆盖 |
-| `config/AGENTS.md` | 安装为 `~/.omp/agent/AGENTS.md`（omp 用户级上下文指令）：最高优先级要求内部思考统一用简体中文（技术词/命令/代码保留原文） |
+| `config/AGENTS.md` | 安装为 `~/.omp/agent/AGENTS.md`（omp 用户级上下文指令）：最高优先级要求内部思考统一用简体中文（技术词/命令/代码保留原文），并默认自动检索、整理本机 Obsidian 知识库 |
 | `scripts/deploy.sh` | 一键部署 |
 | `scripts/doctor.sh` | 检查插件/主题/设置/omp 设置/标题规则/依赖是否就绪 |
 | `scripts/merge_settings.py` | 设置合并（也供 `--check` 校验） |
@@ -83,7 +85,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `recap.enabled` | `false` | 空闲后不生成 LLM 摘要卡片 |
 | `computer.enabled` | `true` | 启用 Eval `computer` 桌面控制 prelude（截图、键鼠、无障碍）；当前 `tools.approvalMode` 为 yolo 时键鼠操作不会弹确认，注意只在可信任务中使用 |
 
-`config/TITLE_SYSTEM.md` 要求自动会话标题用简体中文、3–10 字概括主题。它只覆盖自动标题提示词，不影响 `SYSTEM.md` / `APPEND_SYSTEM.md`；新会话生效。`config/AGENTS.md` 由 `deploy.sh` 安装为 `~/.omp/agent/AGENTS.md`（用户级上下文指令），要求内部思考统一使用简体中文（技术词、路径、命令和代码保留原文），最终回复语言不变。Tern 启动 omp 时会自带 `--append-system-prompt`，会跳过 `APPEND_SYSTEM.md`，所以全局思考规则放在用户级 `AGENTS.md` 里。
+`config/TITLE_SYSTEM.md` 要求自动会话标题用简体中文、3–10 字概括主题。它只覆盖自动标题提示词，不影响 `SYSTEM.md` / `APPEND_SYSTEM.md`；新会话生效。`config/AGENTS.md` 由 `deploy.sh` 安装为 `~/.omp/agent/AGENTS.md`（用户级上下文指令），要求内部思考统一使用简体中文（技术词、路径、命令和代码保留原文），最终回复语言不变；同时把 Obsidian 知识库检索与回写设为默认习惯，无需用户每次提醒。Vault 的实际位置由本机 `obsidian` 技能或 `OBSIDIAN_VAULT` 指定，不写进仓库。Tern 启动 omp 时会自带 `--append-system-prompt`，会跳过 `APPEND_SYSTEM.md`，所以全局思考规则放在用户级 `AGENTS.md` 里。
 
 ## 前置条件
 
@@ -108,6 +110,7 @@ export DEEPSEEK_API_KEY='sk-...'
 - `start_folder`、`carly.model` 等机器相关设置，omp 的 `shellPath`、`modelRoles`、`setupVersion`
 - 插件运行时 KV：远端服务器列表、诊断缓存、DeepSeek 用量快照
 - 插件 `plugin-data/` 与日志
+- 个人 Obsidian Vault 路径与笔记内容（知识库位置由本机 `obsidian` 技能或 `OBSIDIAN_VAULT` 指定）
 
 新机器部署后：
 
