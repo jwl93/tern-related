@@ -13,6 +13,8 @@ tern plugin install github.com/jwl93/tern-related/plugins/skill-market
 
 - fetches the SkillHub catalog over the domestic `api.skillhub.cn` endpoint,
   sorted by downloads, and caches the last result plus a 10-minute TTL
+- SkillHub caps each page at 100 skills; the UI shows loaded/total counts
+  and loads additional pages on demand with **加载更多** (or `m`)
 - remote keyword search (debounced) with local 分类 / 来源 filters and tabs for
   全部 / 已安装 / 已认证 / 社区
 - detail card with description, author, version, download/star/install counts,
@@ -34,8 +36,8 @@ this; review a skill's `SKILL.md` and scripts before running it.
 - Widget bar: pin **技能市场** (`skill-market/skill-market`) in Edit widgets;
   click it or its card's **打开市场** button
 - Keyboard: `/` or ⌘F focus search, ↑↓ move, Enter/o open SkillHub or a local
-  directory, `i` install/update, `d` remove (then `y` to confirm), `r` refresh,
-  Tab cycle tabs, Esc close or clear
+  directory, `i` install/update, `d` remove (then `y` to confirm), `m` load
+  more, `r` refresh, Tab cycle tabs, Esc close or clear
 
 ## Requirements
 

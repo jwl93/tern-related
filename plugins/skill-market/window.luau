@@ -39,6 +39,7 @@ end
 local function summary_key(s)
 	return table.concat({
 		tostring(s.catalogCount or 0),
+		tostring(s.loadedCount or 0),
 		tostring(s.installedCount or 0),
 		tostring(s.verifiedCount or 0),
 		tostring(s.updatedAt or 0),
@@ -50,14 +51,18 @@ local last_key = ""
 local function widget_view()
 	local s = summary()
 	local catalog_count = tonumber(s.catalogCount) or 0
+	local loaded_count = tonumber(s.loadedCount) or 0
 	local installed_count = tonumber(s.installedCount) or 0
 	local verified_count = tonumber(s.verifiedCount) or 0
 	local rows: { any } = {}
 	if catalog_count > 0 then
+		local count_text = if loaded_count > 0 and loaded_count < catalog_count
+			then loaded_count .. " / " .. catalog_count .. " 条"
+			else catalog_count .. " 条"
 		table.insert(rows, {
 			id = "counts",
 			label = "目录",
-			text = catalog_count .. " 条 · 已认证 " .. verified_count .. " · 已安装 " .. installed_count,
+			text = count_text .. " · 已认证 " .. verified_count .. " · 已安装 " .. installed_count,
 		})
 	else
 		table.insert(rows, {
@@ -77,8 +82,14 @@ local function widget_view()
 		text = "搜索、安装、更新与卸载 agent 技能",
 		actions = { { id = "open", label = "打开市场" } },
 	})
+	local widget_text = if catalog_count > 0 then
+		if loaded_count > 0 and loaded_count < catalog_count
+			then "技能 " .. loaded_count .. "/" .. catalog_count
+			else "技能 " .. catalog_count
+		else
+			"技能"
 	return {
-		text = if catalog_count > 0 then "技能 " .. catalog_count else "技能",
+		text = widget_text,
 		icon = "sparkle",
 		title = "技能市场",
 		command = "plugin.skill-market.open",
