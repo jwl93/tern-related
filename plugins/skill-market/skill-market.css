@@ -33,7 +33,8 @@
   min-height: 0;
 }
 [data-role="market-list-pane"] .sf-list {
-  height: 100%;
+  flex: 1 1 auto;
+  height: auto;
   max-height: none !important;
   min-height: 0;
 }
@@ -88,6 +89,7 @@
     overflow: visible;
   }
   [data-role="market-list-pane"] .sf-list {
+    flex: none;
     height: auto;
     max-height: 52vh !important;
   }

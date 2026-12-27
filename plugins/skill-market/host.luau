@@ -953,9 +953,14 @@ local function main_view(state, cx): any
 	local head_spans: { any } = {
 		ui.span("技能市场", "strong"),
 	}
-	if store.catalog_total() > 0 then
+	local loaded_count = #entries_list
+	local total_count = store.catalog_total()
+	if total_count > 0 then
+		local count_text = if loaded_count < total_count
+			then string.format("已加载 %d / 共 %d 条", loaded_count, total_count)
+			else string.format("共 %d 条", total_count)
 		table.insert(head_spans, ui.span(
-			string.format("  SkillHub · %d 条 · 已安装 %d", store.catalog_total(), counts.installed),
+			string.format("  SkillHub · %s · 已安装 %d", count_text, counts.installed),
 			"muted"
 		))
 	end
@@ -1185,12 +1190,37 @@ local function main_view(state, cx): any
 		}), "warning-inst"))
 	end
 
+	local list_col_children: { any } = { list }
+	local more_error = store.catalog_more_error()
+	if store.catalog_has_more() or store.catalog_loading_more() or more_error ~= nil then
+		local footer_text = if more_error ~= nil
+			then "加载更多失败：" .. more_error
+			else string.format("已加载 %d / 共 %d 条", loaded_count, total_count)
+		local footer = set_key(ui.node("row", {
+			gap = "sm",
+			align = "center",
+			role = "market-more",
+		}, {
+			ui.text({ ui.span(footer_text, if more_error ~= nil then "warning" else "muted") }),
+			ui.node("row", { grow = 1 }),
+			ui.button(if store.catalog_loading_more() then "加载中…" else "加载更多", {
+				size = "sm",
+				variant = "quiet",
+				keys = { "m" },
+				actions = { click = "load-more" },
+				busy = store.catalog_loading_more(),
+				disabled = store.catalog_loading_more() and "正在加载更多" or false,
+			}),
+		}), "more")
+		table.insert(list_col_children, footer)
+	end
 	local list_col = ui.node("col", {
 		key = "results-pane",
 		role = "market-list-pane",
 		grow = 1,
 		basis = 0,
-	}, { list })
+		gap = "sm",
+	}, list_col_children)
 	local content_children: { any } = { list_col }
 	if selected then
 		table.insert(content_children, ui.node("col", {
@@ -1496,6 +1526,9 @@ tern.block.define("market", {
 			store.ensure_catalog(true)
 			store.refresh_installed()
 			return true
+		elseif k == "m" then
+			store.load_more()
+			return true
 		elseif k == "i" then
 			return install_selected(state, cx)
 		elseif k == "d" or k == "x" then
@@ -1618,6 +1651,8 @@ tern.block.define("market", {
 			end
 			store.ensure_catalog(true)
 			store.refresh_installed()
+		elseif act == "load-more" then
+			store.load_more()
 		elseif act == "open-catalog" then
 			pcall(function()
 				cx:open(PAGE_URL)

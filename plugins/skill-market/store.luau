@@ -39,9 +39,12 @@ local catalog_state = {
 	entries = {},
 	total = 0,
 	query = "",
+	page = 1,
 	fetchedAt = 0,
 	loading = false,
+	loadingMore = false,
 	error = nil,
+	moreError = nil,
 	lastAttempt = 0,
 	seq = 0,
 	pendingQuery = nil,
@@ -193,6 +196,22 @@ function M.catalog_total(): number
 	return catalog_state.total
 end
 
+function M.catalog_loaded(): number
+	return #catalog_state.entries
+end
+
+function M.catalog_has_more(): boolean
+	return #catalog_state.entries < catalog_state.total
+end
+
+function M.catalog_loading_more(): boolean
+	return catalog_state.loadingMore
+end
+
+function M.catalog_more_error(): string?
+	return catalog_state.moreError
+end
+
 function M.notify()
 	for _, cx in pairs(subscribers) do
 		pcall(function()
@@ -339,6 +358,7 @@ local function save_summary()
 	end
 	pcall(tern.kv.set, "summary", {
 		catalogCount = catalog_state.total,
+		loadedCount = #catalog_state.entries,
 		installedCount = #installed_state.items,
 		verifiedCount = verified,
 		updatedAt = now(),
@@ -424,13 +444,16 @@ function M.load_cache()
 		catalog_state.entries = cached.entries
 		catalog_state.total = tonumber(cached.total) or #cached.entries
 		catalog_state.query = if type(cached.query) == "string" then cached.query else ""
+		catalog_state.page = tonumber(cached.page) or 1
 		catalog_state.fetchedAt = tonumber(cached.fetchedAt) or 0
 	end
+	catalog_state.loadingMore = false
+	catalog_state.moreError = nil
 	M.refresh_installed()
 end
 
-local function fetch_page(query: string, seq: number)
-	local url = API_BASE .. "/api/skills?page=1&pageSize=" .. tostring(PAGE_SIZE)
+local function fetch_page(query: string, seq: number, page: number, append: boolean)
+	local url = API_BASE .. "/api/skills?page=" .. tostring(page) .. "&pageSize=" .. tostring(PAGE_SIZE)
 		.. "&sortBy=downloads&order=desc"
 	if query ~= "" then
 		url = url .. "&keyword=" .. url_encode(query)
@@ -439,10 +462,15 @@ local function fetch_page(query: string, seq: number)
 		if seq ~= catalog_state.seq then
 			return
 		end
-		catalog_state.loading = false
-		catalog_state.error = err
-		if err ~= nil then
-			catalog_state.lastAttempt = now()
+		if append then
+			catalog_state.loadingMore = false
+			catalog_state.moreError = err
+		else
+			catalog_state.loading = false
+			catalog_state.error = err
+			if err ~= nil then
+				catalog_state.lastAttempt = now()
+			end
 		end
 		M.notify()
 		local pending = catalog_state.pendingQuery
@@ -475,20 +503,42 @@ local function fetch_page(query: string, seq: number)
 		end
 		local payload = data.data
 		local skills = if type(payload) == "table" and type(payload.skills) == "table" then payload.skills else {}
-		local entries: { any } = {}
+		local incoming: { any } = {}
 		for i, raw in ipairs(skills) do
 			if type(raw) == "table" then
-				local e = entry_from_api(raw, #entries + 1)
+				local e = entry_from_api(raw, #incoming + 1)
 				if e.slug ~= "" then
-					table.insert(entries, e)
+					table.insert(incoming, e)
 				end
 			end
 		end
+		local entries: { any } = if append then catalog_state.entries else {}
+		local seen: { [string]: boolean } = {}
+		for _, e in ipairs(entries) do
+			seen[e.id] = true
+		end
+		for _, e in ipairs(incoming) do
+			if not seen[e.id] then
+				seen[e.id] = true
+				e.index = #entries + 1
+				e.key = "s" .. tostring(e.index)
+				table.insert(entries, e)
+			end
+		end
 		catalog_state.entries = entries
-		catalog_state.total = if type(payload) == "table" and tonumber(payload.total) ~= nil
-			then tonumber(payload.total)
-			else #entries
+		local next_total = #entries
+		if type(payload) == "table" and tonumber(payload.total) ~= nil then
+			next_total = tonumber(payload.total)
+		elseif append then
+			next_total = catalog_state.total
+		end
+		if append and #incoming == 0 then
+			next_total = #entries
+		end
+		catalog_state.total = next_total
 		catalog_state.query = query
+		catalog_state.page = page
+		catalog_state.moreError = nil
 		catalog_state.fetchedAt = now()
 		catalog_state.error = nil
 		catalog_state.lastAttempt = now()
@@ -496,6 +546,7 @@ local function fetch_page(query: string, seq: number)
 			entries = entries,
 			total = catalog_state.total,
 			query = query,
+			page = catalog_state.page,
 			fetchedAt = catalog_state.fetchedAt,
 		})
 		save_summary()
@@ -516,6 +567,15 @@ function M.ensure_catalog(force: boolean?, query: string?)
 		end
 		return
 	end
+	if catalog_state.loadingMore then
+		if changed or force then
+			catalog_state.seq += 1
+			catalog_state.loadingMore = false
+			catalog_state.moreError = nil
+		else
+			return
+		end
+	end
 	if not force and not changed then
 		if #catalog_state.entries > 0 and t - catalog_state.fetchedAt < CATALOG_TTL then
 			return
@@ -527,11 +587,28 @@ function M.ensure_catalog(force: boolean?, query: string?)
 	catalog_state.seq += 1
 	local seq = catalog_state.seq
 	catalog_state.loading = true
+	catalog_state.loadingMore = false
 	catalog_state.error = nil
+	catalog_state.moreError = nil
 	catalog_state.lastAttempt = t
 	catalog_state.query = q
 	M.notify()
-	fetch_page(q, seq)
+	fetch_page(q, seq, 1, false)
+end
+
+function M.load_more()
+	if catalog_state.loading or catalog_state.loadingMore then
+		return
+	end
+	if #catalog_state.entries == 0 or #catalog_state.entries >= catalog_state.total then
+		return
+	end
+	catalog_state.seq += 1
+	local seq = catalog_state.seq
+	catalog_state.loadingMore = true
+	catalog_state.moreError = nil
+	M.notify()
+	fetch_page(catalog_state.query, seq, catalog_state.page + 1, true)
 end
 
 -- Debounce search-box changes so typing does not issue a request per key.
@@ -544,7 +621,7 @@ function M.schedule_query(query: string?)
 		end)
 		catalog_state.debounceTimer = nil
 	end
-	if catalog_state.loading then
+	if catalog_state.loading or catalog_state.loadingMore then
 		return
 	end
 	if q == catalog_state.query and (#catalog_state.entries > 0 or catalog_state.error == nil) then
