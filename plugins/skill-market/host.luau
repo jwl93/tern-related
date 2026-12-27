@@ -9,7 +9,8 @@ local ui = tern.ui
 local PAGE_URL = "https://skillhub.cn"
 local SELF_ID = tern.plugin.id
 local OP_TIMEOUT_MS = 180000
-local LIST_PREFIX = "main.results."
+local LIST_ID = "main.content.results-pane.results"
+local LIST_PREFIX = LIST_ID .. "."
 local QUERY_ID = "main.query"
 local FILTER_ORDER = { "all", "installed", "verified", "community" }
 local CATEGORY_ALL = "全部"
@@ -1585,7 +1586,7 @@ tern.block.define("market", {
 					blur_search(state, cx)
 				end
 				return
-			elseif ev.id == "main.results" and type(ev.item) == "string" then
+			elseif ev.id == LIST_ID and type(ev.item) == "string" then
 				local key = string.sub(ev.item, #LIST_PREFIX + 1)
 				for _, e in ipairs(current_entries(state)) do
 					if e.key == key then
@@ -1599,7 +1600,7 @@ tern.block.define("market", {
 				end
 				return
 			end
-		elseif ev.ev == "activate" and ev.id == "main.results" and type(ev.item) == "string" then
+		elseif ev.ev == "activate" and ev.id == LIST_ID and type(ev.item) == "string" then
 			local key = string.sub(ev.item, #LIST_PREFIX + 1)
 			for _, e in ipairs(current_entries(state)) do
 				if e.key == key then
