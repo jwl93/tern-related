@@ -73,10 +73,10 @@ local function widget_view()
 	table.insert(rows, {
 		id = "open",
 		text = "搜索、安装、更新与卸载 Tern 插件",
-		actions = { { id = "open", label = "打开市场" } },
+		actions = { { id = "open", label = "打开插件" } },
 	})
 	return {
-		text = if catalog_count > 0 then "市场 " .. catalog_count else "市场",
+		text = if catalog_count > 0 then "插件 " .. catalog_count else "插件",
 		icon = "cart",
 		title = "插件市场",
 		command = "plugin.marketplace.open",

@@ -31,8 +31,8 @@ in-Tern marketplace:
 ## Open it
 
 - Command palette: **打开插件市场**
-- Widget bar: pin **插件市场** (marketplace/market) in Edit widgets; click it or its
-  card's **打开市场** button
+- Widget bar: pin **插件市场** (marketplace/market) in Edit widgets; it shows
+  `插件 N` and clicking it or its card's **打开插件** button opens the block
 - Keyboard: `/` or ⌘F focus search, ↑↓ move, Enter/o open source, `i` install or
   update, `d` remove (then `y` to confirm), `r` refresh, Tab cycle type
   filters, Esc close an open filter or clear active filters

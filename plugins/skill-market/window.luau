@@ -80,7 +80,7 @@ local function widget_view()
 	table.insert(rows, {
 		id = "open",
 		text = "搜索、安装、更新与卸载 agent 技能",
-		actions = { { id = "open", label = "打开市场" } },
+		actions = { { id = "open", label = "打开技能" } },
 	})
 	local widget_text = if catalog_count > 0 then
 		if loaded_count > 0 and loaded_count < catalog_count

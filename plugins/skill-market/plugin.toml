@@ -1,7 +1,7 @@
 schema = 1
 id = "skill-market"
 name = "Skill Marketplace"
-version = "0.1.2"
+version = "0.1.3"
 description = "Search, install, update, and remove agent skills from SkillHub."
 icon = "sparkle"
 host = "host.luau"
