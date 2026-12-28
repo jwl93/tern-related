@@ -59,36 +59,59 @@ local function sync_order()
 	end
 end
 
--- Approximate trading session from UTC (HK/CN = UTC+8, US = UTC-5/-4).
-local function is_open(id: string, now: number): boolean
+-- Approximate trading phase from UTC (HK/CN = UTC+8, US = UTC-5/-4).
+-- Returns "auction" for the pre-open call auctions (HK 09:00–09:30,
+-- A-share 09:15–09:30), "open" for continuous trading and "closed" otherwise.
+local function market_phase(id: string, now: number): string
 	local t = os.date("!*t", now)
 	if t.wday == 0 or t.wday == 7 then
-		return false
+		return "closed"
 	end
 	local mins = t.hour * 60 + t.min
 	local market = market_of(id)
 	if market == "hk" then
-		return (mins >= 90 and mins < 240) or (mins >= 300 and mins < 480)
+		if mins >= 60 and mins < 90 then
+			return "auction"
+		end
+		if (mins >= 90 and mins < 240) or (mins >= 300 and mins < 480) then
+			return "open"
+		end
 	elseif market == "sh" or market == "sz" then
-		return (mins >= 90 and mins < 210) or (mins >= 300 and mins < 420)
+		if mins >= 75 and mins < 90 then
+			return "auction"
+		end
+		if (mins >= 90 and mins < 210) or (mins >= 300 and mins < 420) then
+			return "open"
+		end
 	elseif market == "us" then
-		return mins >= 810 and mins < 1260
+		if mins >= 810 and mins < 1260 then
+			return "open"
+		end
 	end
-	return false
+	return "closed"
 end
 
 local function compute_status(): number
 	local now = os.time()
-	local open = false
+	local phase = "closed"
 	for _, id in ipairs(state.order) do
-		if is_open(id, now) then
-			open = true
+		local p = market_phase(id, now)
+		if p == "open" then
+			phase = "open"
 			break
+		elseif p == "auction" then
+			phase = "auction"
 		end
 	end
-	local suffix = if open then "每 5 秒刷新" else "每 30 秒刷新"
-	state.statusText = (if open then "交易中 · " else "休市 · ") .. suffix
-	return if open then REFRESH_OPEN_MS else REFRESH_CLOSED_MS
+	if phase == "open" then
+		state.statusText = "交易中 · 每 5 秒刷新"
+		return REFRESH_OPEN_MS
+	elseif phase == "auction" then
+		state.statusText = "集合竞价 · 每 5 秒刷新"
+		return REFRESH_OPEN_MS
+	end
+	state.statusText = "休市 · 每 30 秒刷新"
+	return REFRESH_CLOSED_MS
 end
 
 -- MARK: - Parsing
@@ -144,9 +167,14 @@ local function parse_payload(id: string, root: any): any
 	local raw_price = tonumber(qt[4]) or 0
 	local prev_close = tonumber(qt[5]) or raw_price
 	local price = if raw_price > 0 then raw_price else prev_close
-	local open = tonumber(qt[6]) or price
-	local high = tonumber(qt[34]) or price
-	local low = tonumber(qt[35]) or price
+	-- Before the auction matches, Tencent reports 0 for open/high/low; show
+	-- them as "—" instead of a misleading 0.000.
+	local open_raw = tonumber(qt[6])
+	local high_raw = tonumber(qt[34])
+	local low_raw = tonumber(qt[35])
+	local open = if open_raw and open_raw > 0 then open_raw else nil
+	local high = if high_raw and high_raw > 0 then high_raw else nil
+	local low = if low_raw and low_raw > 0 then low_raw else nil
 	local change = tonumber(qt[32]) or (price - prev_close)
 	local pct = tonumber(qt[33])
 		or (if prev_close > 0 then (price - prev_close) / prev_close * 100 else 0)
