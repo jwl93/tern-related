@@ -27,6 +27,11 @@ local field_epoch = 0
 -- the command HUD directly below it. The main border shifts the whole stage
 -- (Files pane included) right, so Tern lays its splits out beside the dock.
 pcall(tern.css, "dock", [[
+:root {
+	--tern-dock-w: 420px;
+	--tern-dock-panel: 400px;
+	--tern-files-w: 240px;
+}
 html:has(.plugin-mount[data-plugin="agent-panel"] .ap-panel:not(.hidden)) #panel,
 html:has(.plugin-mount[data-plugin="omp-commands"] .hud:not(.hidden)) #panel {
 	border-left: var(--tern-dock-w) solid transparent !important;
