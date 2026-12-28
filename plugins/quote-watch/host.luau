@@ -10,6 +10,14 @@ local REFRESH_OPEN_MS = 5000
 local REFRESH_CLOSED_MS = 30000
 local FETCH_TIMEOUT_MS = 8000
 
+-- web.ifzq.gtimg.cn started answering 501 (Tencent WAF) for minute queries;
+-- ifzq.gtimg.cn and the proxy.finance.qq.com mirror serve the same payload.
+-- Try them in order so a blocked host falls back without losing the quote.
+local QUOTE_BASES = {
+	"https://ifzq.gtimg.cn",
+	"https://proxy.finance.qq.com/ifzqgtimg",
+}
+
 local state = {
 	order = {},
 	quotes = {},
@@ -405,31 +413,50 @@ poll = function()
 		end
 	end
 
-	for _, id in ipairs(order) do
+	local function fetch_symbol(id: string, on_done: (any) -> ())
 		local endpoint = if market_of(id) == "us" then "usMinute" else "minute"
-		local url = "https://web.ifzq.gtimg.cn/appstock/app/" .. endpoint .. "/query?code=" .. id
-		local ok, err = pcall(tern.fetch, url, {
-			timeout_ms = FETCH_TIMEOUT_MS,
-			headers = {
-				["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X) TernQuoteWatch",
-				["Referer"] = "https://gu.qq.com/",
-			},
-		}, function(res)
-			local result
-			if res.error then
-				result = { error = tostring(res.error) }
-			elseif res.status ~= 200 then
-				result = { error = "HTTP " .. tostring(res.status) }
-			else
-				local okd, data = pcall(tern.json.decode, res.body)
-				if not okd or type(data) ~= "table" then
-					result = { error = "数据解析失败" }
-				elseif data.code ~= nil and tonumber(data.code) ~= 0 then
-					result = { error = "接口返回错误" }
+		local function attempt(index: number)
+			local url = QUOTE_BASES[index] .. "/appstock/app/" .. endpoint .. "/query?code=" .. id
+			local function settle(result: any)
+				if (type(result) == "table" and result.quote ~= nil) or index >= #QUOTE_BASES then
+					on_done(result)
 				else
-					result = parse_payload(id, data) or { error = "暂无行情数据" }
+					attempt(index + 1)
 				end
 			end
+			local ok, err = pcall(tern.fetch, url, {
+				timeout_ms = FETCH_TIMEOUT_MS,
+				headers = {
+					["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X) TernQuoteWatch",
+					["Referer"] = "https://gu.qq.com/",
+				},
+			}, function(res)
+				local result
+				if res.error then
+					result = { error = tostring(res.error) }
+				elseif res.status ~= 200 then
+					result = { error = "HTTP " .. tostring(res.status) }
+				else
+					local okd, data = pcall(tern.json.decode, res.body)
+					if not okd or type(data) ~= "table" then
+						result = { error = "数据解析失败" }
+					elseif data.code ~= nil and tonumber(data.code) ~= 0 then
+						result = { error = "接口返回错误" }
+					else
+						result = parse_payload(id, data) or { error = "暂无行情数据" }
+					end
+				end
+				settle(result)
+			end)
+			if not ok then
+				settle({ error = "无法发起请求: " .. tostring(err) })
+			end
+		end
+		attempt(1)
+	end
+
+	for _, id in ipairs(order) do
+		local ok, err = pcall(fetch_symbol, id, function(result)
 			results[id] = result
 			pending = pending - 1
 			finish()
