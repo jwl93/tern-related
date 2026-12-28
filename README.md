@@ -33,6 +33,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | --- | --- |
 | `agent-panel` | 左侧停靠栏多智能体面板 |
 | `deepseek-usage` | DeepSeek 余额、今日用量与计费高峰/低谷小组件 |
+| `minimax-usage` | MiniMax Token Plan 订阅额度小组件（本期/本周剩余、重置时间） |
 | `file-open` | 默认在新标签页打开文件 |
 | `marketplace` | Awesome Tern 插件市场，支持按类型/分类/来源筛选与搜索 |
 | `skill-market` | SkillHub 技能市场，支持远程搜索、安装/更新/卸载 agent 技能 |
@@ -50,6 +51,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | 路径 | 内容 |
 | --- | --- |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；显示官方计费时段（高峰/低谷）、切换时间与规则；仅在聚焦 DeepSeek 模型时显示 |
+| `plugins/minimax-usage/` | MiniMax Token Plan 订阅额度小组件：读取 omp 已注册的 MiniMax 凭据，显示本期/本周剩余百分比、进度条、重置时间与请求计数 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/skill-market/` | SkillHub（腾讯国内技能镜像）技能市场：远程搜索、分类/来源/认证筛选、查看下载/收藏/作者/版本、zip 安装/更新/卸载到 `~/.agents/skills`，安装前提示脚本风险 |
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |

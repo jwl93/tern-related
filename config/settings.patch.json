@@ -47,6 +47,10 @@
       "style": "text"
     },
     {
+      "id": "minimax-usage/quota",
+      "style": "text"
+    },
+    {
       "id": "marketplace/market",
       "style": "text"
     },

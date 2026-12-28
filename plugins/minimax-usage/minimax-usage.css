@@ -1,0 +1,6 @@
+/* Keep the MiniMax quota widget from shifting its neighbours as the
+   percentages change: fixed-width digits, right-aligned value. */
+#widgetbar .wg[data-widget='minimax-usage/quota'] .wg-v {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
