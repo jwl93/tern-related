@@ -1,8 +1,8 @@
 schema = 1
 id = "minimax-usage"
 name = "MiniMax Usage"
-version = "0.1.1"
-description = "MiniMax Token Plan subscription quota for the current window and the week, shown while a MiniMax model is focused."
+version = "0.1.2"
+description = "MiniMax Token Plan subscription quota for the current window and the week, shown while a MiniMax Token Plan provider, including DeepSeek served through it, is focused."
 icon = "chart"
 host = "host.luau"
 window = "window.luau"
