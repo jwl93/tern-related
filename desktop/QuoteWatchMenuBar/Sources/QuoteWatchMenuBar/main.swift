@@ -23,6 +23,9 @@ private struct Quote {
 	let decimals: Int
 	let updatedText: String
 	let spark: [Double]
+	let openPrice: Double?
+	let highPrice: Double?
+	let lowPrice: Double?
 
 	var displayPrice: String {
 		String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), price)
@@ -34,6 +37,15 @@ private struct Quote {
 
 	var line: String {
 		"\(name)  \(displayPrice)  \(displayPct)"
+	}
+
+	private func formattedPrice(_ value: Double?) -> String {
+		guard let value = value, value > 0 else { return "—" }
+		return String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
+	}
+
+	var menuBarText: String {
+		"\(name) \(displayPrice) \(displayPct) [最低: \(formattedPrice(lowPrice))  开盘: \(formattedPrice(openPrice))  最高: \(formattedPrice(highPrice))]"
 	}
 
 	var tone: NSColor? {
@@ -257,6 +269,9 @@ private func parseQuote(id: String, data: Data) -> Quote? {
 	let time = displayTime(textValue(qt, 30) ?? "")
 	let decimals = decimalsFor(textValue(qt, 3) ?? String(rawPrice), market: market)
 	let spark = parseSparkline(node: node, prevClose: prevClose, price: price)
+	let openPrice = value(qt, 5).flatMap { $0 > 0 ? $0 : nil }
+	let highPrice = value(qt, 33).flatMap { $0 > 0 ? $0 : nil }
+	let lowPrice = value(qt, 34).flatMap { $0 > 0 ? $0 : nil }
 	return Quote(
 		id: id,
 		name: name,
@@ -266,7 +281,10 @@ private func parseQuote(id: String, data: Data) -> Quote? {
 		changePct: changePct,
 		decimals: decimals,
 		updatedText: time,
-		spark: spark
+		spark: spark,
+		openPrice: openPrice,
+		highPrice: highPrice,
+		lowPrice: lowPrice
 	)
 }
 
@@ -634,7 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				continue
 			}
 			if let quote = quotes[id] {
-				let text = "\(quote.name) \(quote.displayPrice) \(quote.displayPct)"
+				let text = quote.menuBarText
 				if let tone = quote.tone {
 					button.attributedTitle = NSAttributedString(string: text, attributes: [
 						.font: menuBarFont(),
