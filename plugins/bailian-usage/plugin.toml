@@ -1,8 +1,8 @@
 schema = 1
 id = "bailian-usage"
 name = "Bailian Usage"
-version = "0.1.0"
-description = "Alibaba Cloud Model Studio (Bailian) Token Plan Credits usage, shown while a Bailian Token Plan provider such as alibaba-token-plan is focused."
+version = "0.1.1"
+description = "Alibaba Cloud Model Studio (Bailian) / Qianwen AI platform Token Plan Credits usage, shown while a plan provider such as alibaba-token-plan is focused."
 icon = "chart"
 host = "host.luau"
 window = "window.luau"

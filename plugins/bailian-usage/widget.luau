@@ -48,6 +48,42 @@ local function remainingText(remaining: number?): string
 	return string.format("剩余 %d%%（已用 %d%%）", math.floor(remaining + 0.5), math.floor(used + 0.5))
 end
 
+local function trimNumber(n: number): string
+	local s = string.format("%.2f", n)
+	s = string.gsub(s, "%.?0+$", "")
+	if s == "" or s == "-" then
+		return "0"
+	end
+	return s
+end
+
+local function withCommas(s: string): string
+	local sign = ""
+	if string.sub(s, 1, 1) == "-" then
+		sign = "-"
+		s = string.sub(s, 2)
+	end
+	local int, frac = string.match(s, "^(%d+)(.*)$")
+	if int == nil then
+		return sign .. s
+	end
+	local out = ""
+	while #int > 3 do
+		out = "," .. string.sub(int, -3) .. out
+		int = string.sub(int, 1, -4)
+	end
+	return sign .. int .. out .. (frac or "")
+end
+
+-- "15,930.18 / 20,000 Credits" when the console reports absolute amounts.
+local function creditsText(w: any): string?
+	if type(w) ~= "table" or type(w.totalCredits) ~= "number" or type(w.usedCredits) ~= "number" then
+		return nil
+	end
+	local left = math.max(0, w.totalCredits - w.usedCredits)
+	return withCommas(trimNumber(left)) .. " / " .. withCommas(trimNumber(w.totalCredits)) .. " Credits"
+end
+
 local function durationText(mins: number): string
 	if mins <= 0 then
 		return "即将"
@@ -142,13 +178,18 @@ function M.build(snap: any): any
 		rows[#rows + 1] = { label = "错误", text = clip(tostring(snap.error), 200), tone = "error" }
 	end
 	if primary ~= nil then
-		rows[#rows + 1] = { heading = true, text = "Token Plan 额度（百炼控制台）" }
+		rows[#rows + 1] = { heading = true, text = "Token Plan 额度" }
 		for _, w in ipairs(windows) do
 			if type(w) == "table" then
 				local label = LABELS[tostring(w.id)] or tostring(w.id)
+				local text = remainingText(w.remaining)
+				local credits = creditsText(w)
+				if credits ~= nil then
+					text = text .. " · " .. credits
+				end
 				rows[#rows + 1] = {
 					label = label,
-					text = remainingText(w.remaining),
+					text = text,
 					meter = fraction(w.remaining),
 					tone = tone(w.remaining),
 				}
@@ -164,18 +205,18 @@ function M.build(snap: any): any
 	if snap.needsCookie then
 		rows[#rows + 1] = { heading = true, text = "开启额度查询" }
 		rows[#rows + 1] = {
-			label = "步骤",
-			text = "浏览器登录百炼控制台，打开「订阅 › Token Plan」页面，DevTools › Network 过滤 api.json，复制 /tokenplan/personal/api/v2/usage 请求的完整 Cookie",
+			label = "千问平台授权",
+			text = "运行 plugins/bailian-usage/login.py，在浏览器确认授权；令牌写入 ~/.omp/agent/.env 的 QWEN_MANAGEMENT_TOKEN",
 		}
 		rows[#rows + 1] = {
-			label = "填入",
-			text = 'omp login alibaba-token-plan，API key 不变，Cookie 提示处粘贴；或设 BAILIAN_CONSOLE_COOKIE',
+			label = "或控制台 Cookie",
+			text = "百炼复制 /tokenplan/personal/api/v2/usage 请求的完整 Cookie 设为 BAILIAN_CONSOLE_COOKIE；千问平台设为 QWEN_CONSOLE_COOKIE",
 		}
 		rows[#rows + 1] = {
 			id = "login",
-			label = "打开控制台",
-			text = "bailian.console.aliyun.com",
-			href = "https://bailian.console.aliyun.com/cn-beijing?tab=plan#/efm/subscription/token-plan/personal",
+			label = "打开千问控制台",
+			text = "platform.qianwenai.com",
+			href = "https://platform.qianwenai.com/home/analytics/token-plan/individual?region=cn-beijing",
 		}
 	end
 	rows[#rows + 1] = { heading = true, text = "数据" }

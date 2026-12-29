@@ -32,7 +32,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | 插件 id | 说明 |
 | --- | --- |
 | `agent-panel` | 左侧停靠栏多智能体面板 |
-| `bailian-usage` | 阿里云百炼 Token Plan Credits 额度小组件（仅使用百炼模型时显示：本月/7 天/5 小时剩余、重置时间） |
+| `bailian-usage` | 阿里云百炼 / 千问 AI 平台 Token Plan 订阅额度小组件（仅使用百炼模型时显示：本月/7 天/5 小时剩余、Credits、重置时间、套餐） |
 | `deepseek-usage` | DeepSeek 余额、今日用量与计费高峰/低谷小组件 |
 | `minimax-usage` | MiniMax Token Plan 订阅额度小组件（仅使用 MiniMax 模型时显示：本期/本周剩余、重置时间） |
 | `file-open` | 默认在新标签页打开文件 |
@@ -51,7 +51,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugins/bailian-usage/` | 阿里云百炼 Token Plan Credits 额度小组件：读取 omp 凭据里可选的控制台 Cookie 查询百炼控制台网关，仅在使用百炼模型时显示本月/7 天/5 小时剩余百分比、进度条与重置时间 |
+| `plugins/bailian-usage/` | 阿里云百炼 / 千问 AI 平台 Token Plan 订阅额度小组件：支持 omp 凭据里的百炼控制台 Cookie、环境变量 Cookie，以及千问平台 CLI 设备授权令牌（`login.py`）；仅在使用百炼模型时显示本月/7 天/5 小时剩余百分比、Credits、进度条、重置时间与套餐 |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；显示官方计费时段（高峰/低谷）、切换时间与规则；仅在聚焦 DeepSeek 模型时显示 |
 | `plugins/minimax-usage/` | MiniMax Token Plan 订阅额度小组件：读取 omp 已注册的 MiniMax 凭据，仅在使用 MiniMax 模型时显示本期/本周剩余百分比、进度条、重置时间与请求计数 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
