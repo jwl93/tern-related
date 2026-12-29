@@ -4,6 +4,8 @@ hideThinkingBlock=false
 defaultThinkingLevel=max
 display.toolActivity=hidden
 composer.predictions=false
+# Show the live generation tok/s readout in the composer bar (all providers/models)
+composer.tokenRate=true
 recap.enabled=false
 computer.enabled=true
 # Compact around 200K (DeepSeek gets slow past ~200K even with 99% prompt-cache hits)

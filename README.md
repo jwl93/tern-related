@@ -87,6 +87,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `defaultThinkingLevel` | `max` | 新 omp 会话默认使用最高思考强度（配合 `thinkingBudgets.max`） |
 | `display.toolActivity` | `hidden` | 聊天流不渲染工具/命令卡片，改由 `plugins/omp-commands/` 左侧停靠栏面板展示最近 10 条命令 |
 | `composer.predictions` | `false` | 每轮结束不再额外发一次全上下文预测请求 |
+| `composer.tokenRate` | `true` | 在输入栏显示实时生成速度（tok/s，按流式增量估算、回复完成后按计费 output 校正），对所有 provider/模型通用 |
 | `recap.enabled` | `false` | 空闲后不生成 LLM 摘要卡片 |
 | `computer.enabled` | `true` | 启用 Eval `computer` 桌面控制 prelude（截图、键鼠、无障碍）；当前 `tools.approvalMode` 为 yolo 时键鼠操作不会弹确认，注意只在可信任务中使用 |
 
