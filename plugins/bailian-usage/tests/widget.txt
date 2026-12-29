@@ -1,0 +1,6 @@
+# Load smoke test: the host half registers the quota widget and the window
+# half loads without hiding it with an error. Headless runs have no focused
+# omp agent, so the bar text itself is covered by the live screenshots.
+widgets set bailian-usage/quota@text
+wait 1500
+shot bar

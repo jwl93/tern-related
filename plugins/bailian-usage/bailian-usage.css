@@ -1,0 +1,11 @@
+/* Keep the Bailian quota widget from shifting its neighbours as the
+   percentage changes: fixed-width digits, right-aligned value, and a
+   reserved width that fits the longest text it shows. */
+#widgetbar .wg[data-widget='bailian-usage/quota'] .wg-v {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+#widgetbar .wg[data-widget='bailian-usage/quota'] .wg-v::before {
+  content: '百炼 100% · 12-31';
+}
