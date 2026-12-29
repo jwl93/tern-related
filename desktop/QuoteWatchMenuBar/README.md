@@ -2,7 +2,7 @@
 
 A tiny macOS menu bar app for the same watchlist as the Tern `quote-watch` plugin. It reads `watchlist.json` and `kv.json` from Tern's plugin data directory, so symbols added in Tern and the primary symbol set in Tern's widget card are picked up automatically.
 
-- Every watched symbol is tiled as its own menu bar item in watchlist order (`名称 价格 涨跌幅`), using the high-contrast dashboard palette: red `#F2495C` for up, green `#73BF69` for down.
+- Every watched symbol is tiled as its own menu bar item in watchlist order (`名称 价格 涨跌幅`), using the high-contrast dashboard palette: red `#F2495C` for up, green `#73BF69` for down. A 34×14 intraday sparkline sits to the right of each quote, built from the same `minute`/`usMinute` response's minute prices (falling back to prev-close → last price when fewer than two points exist), with the same red/green tone and a subtle fill.
 - Clicking any item opens one shared dropdown: every watched symbol (primary marked with `●`), click a row to copy it, current market status, `刷新`, `订阅行情…`, `管理订阅…`, `在 Finder 显示自选文件`, `退出`.
 - `订阅行情…` accepts a code (`sh600519`, `hk00700`, `usNVDA`, bare codes) or a name (`贵州茅台`, `腾讯`) and searches Tencent smartbox for matching stocks; the result is appended to the same `watchlist.json` (max 24) and picked up by Tern's widget automatically.
 - `管理订阅…` removes a symbol from `watchlist.json`.

@@ -22,6 +22,7 @@ private struct Quote {
 	let changePct: Double
 	let decimals: Int
 	let updatedText: String
+	let spark: [Double]
 
 	var displayPrice: String {
 		String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), price)
@@ -137,6 +138,103 @@ private func textValue(_ qt: [Any], _ index: Int) -> String? {
 	return nil
 }
 
+private func parseSparkline(node: [String: Any], prevClose: Double, price: Double) -> [Double] {
+	var points: [Double] = []
+	if
+		let inner = node["data"] as? [String: Any],
+		let rows = inner["data"] as? [Any]
+	{
+		points.reserveCapacity(rows.count)
+		for row in rows {
+			guard let text = row as? String else { continue }
+			let fields = text.split(whereSeparator: { $0 == " " || $0 == "\t" })
+			guard fields.count >= 2, let value = Double(fields[1]), value > 0 else { continue }
+			points.append(value)
+		}
+	}
+	if points.count >= 2 {
+		return points
+	}
+	if prevClose > 0, price > 0 {
+		return [prevClose, price]
+	}
+	return points
+}
+
+private func sparklineImage(spark: [Double], prevClose: Double, tone: NSColor) -> NSImage? {
+	guard !spark.isEmpty else { return nil }
+	let width: CGFloat = 34
+	let height: CGFloat = 14
+	let image = NSImage(size: NSSize(width: width, height: height), flipped: false, drawingHandler: { _ in
+		var points = spark
+		if points.count > 64 {
+			let lastIndex = points.count - 1
+			points = (0..<64).map { index in
+				let raw = Double(index) * Double(lastIndex) / 63.0
+				return spark[Int(raw.rounded())]
+			}
+		}
+		var low = points.min() ?? 0
+		var high = points.max() ?? 0
+		if prevClose > 0 {
+			low = min(low, prevClose)
+			high = max(high, prevClose)
+		}
+		if high - low < 0.000001 {
+			let padding = max(abs(high) * 0.005, 0.01)
+			low -= padding
+			high += padding
+		}
+		let insetX: CGFloat = 1.5
+		let insetY: CGFloat = 2
+		let plotWidth = width - insetX * 2
+		let plotHeight = height - insetY * 2
+		let span = high - low
+
+		func point(at index: Int, count: Int) -> NSPoint {
+			let x = count <= 1
+				? insetX + plotWidth / 2
+				: insetX + CGFloat(index) * plotWidth / CGFloat(count - 1)
+			let ratio = CGFloat((points[index] - low) / span)
+			let y = insetY + ratio * plotHeight
+			return NSPoint(x: x, y: y)
+		}
+
+		let line = NSBezierPath()
+		let count = points.count
+		line.move(to: point(at: 0, count: count))
+		for index in 1..<max(1, count) {
+			line.line(to: point(at: index, count: count))
+		}
+		line.lineWidth = 1.4
+		line.lineJoinStyle = .round
+		line.lineCapStyle = .round
+
+		if count >= 2 {
+			let fill = NSBezierPath()
+			fill.move(to: NSPoint(x: insetX, y: 0))
+			for index in 0..<count {
+				fill.line(to: point(at: index, count: count))
+			}
+			fill.line(to: NSPoint(x: width - insetX, y: 0))
+			fill.close()
+			tone.withAlphaComponent(0.16).setFill()
+			fill.fill()
+		}
+
+		tone.setStroke()
+		line.stroke()
+
+		let endPoint = point(at: count - 1, count: count)
+		let dot = NSBezierPath(ovalIn: NSRect(x: endPoint.x - 1.3, y: endPoint.y - 1.3, width: 2.6, height: 2.6))
+		tone.setFill()
+		dot.fill()
+		return true
+	})
+	image.isTemplate = false
+	return image
+}
+
 private func parseQuote(id: String, data: Data) -> Quote? {
 	guard
 		let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -158,6 +256,7 @@ private func parseQuote(id: String, data: Data) -> Quote? {
 	let name = textValue(qt, 1) ?? id
 	let time = displayTime(textValue(qt, 30) ?? "")
 	let decimals = decimalsFor(textValue(qt, 3) ?? String(rawPrice), market: market)
+	let spark = parseSparkline(node: node, prevClose: prevClose, price: price)
 	return Quote(
 		id: id,
 		name: name,
@@ -166,7 +265,8 @@ private func parseQuote(id: String, data: Data) -> Quote? {
 		change: change,
 		changePct: changePct,
 		decimals: decimals,
-		updatedText: time
+		updatedText: time,
+		spark: spark
 	)
 }
 
@@ -523,6 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		for id in statusOrder {
 			guard let button = statusItems[id]?.button else { continue }
 			if id.isEmpty {
+				button.image = nil
 				if let err = loadError {
 					button.title = "行情—"
 					button.toolTip = err
@@ -542,15 +643,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				} else {
 					button.title = text
 				}
+				if let image = sparklineImage(spark: quote.spark, prevClose: quote.prevClose, tone: quote.tone ?? .secondaryLabelColor) {
+					button.image = image
+					button.imagePosition = .imageRight
+					button.imageScaling = .scaleNone
+				} else {
+					button.image = nil
+				}
 				var tooltip = "\(quote.line) · 更新 \(quote.updatedText)"
 				if let err = errors[id] {
 					tooltip += " · 本次刷新失败: \(err)"
 				}
 				button.toolTip = tooltip
 			} else if let err = errors[id] {
+				button.image = nil
 				button.title = "\(id) 行情—"
 				button.toolTip = err
 			} else {
+				button.image = nil
 				button.title = "\(id) 行情…"
 				button.toolTip = "\(id) 加载中"
 			}
