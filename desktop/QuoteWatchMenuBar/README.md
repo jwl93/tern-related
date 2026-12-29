@@ -18,6 +18,8 @@ A tiny macOS menu bar app for the same watchlist as the Tern `quote-watch` plugi
 
 The app is an accessory (`LSUIElement`) app: it has no Dock icon and lives only in the menu bar. To start it at login, add it under System Settings › General › Login Items. It is not sandboxed and only reads/writes Tern's local plugin data plus the quote/search endpoints.
 
+On macOS 26 Tahoe in Dark mode the default menu bar can pick up the wallpaper's tint (e.g. blue) because it is transparent. For a solid black menu bar behind the quotes, enable System Settings › Accessibility › Display › Reduce transparency; this also makes the Dock and other translucent surfaces opaque. `Show menu bar background` alone only adds a translucent blurred strip.
+
 ## Data locations
 
 - Watchlist: `~/Library/Application Support/Tern/plugin-data/quote-watch/watchlist.json`
