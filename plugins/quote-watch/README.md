@@ -53,7 +53,7 @@ Tern 插件 `quote-watch`：在 Tern 底部的小组件栏里一眼看自选股�
 
 ## macOS 菜单栏配套应用
 
-`desktop/QuoteWatchMenuBar/` 是一个轻量 Swift 菜单栏应用，读取同一份 `watchlist.json` 与插件 kv 的 `primary`，把自选列表中的每个标的平铺显示在系统菜单栏（红涨绿跌，按自选顺序）；点击任一条展开菜单，显示全部自选、点击复制、刷新，并支持「订阅行情…」（按代码或名称搜索并写入 `watchlist.json`，与插件同步）与「管理订阅…」移除：
+`desktop/QuoteWatchMenuBar/` 是一个轻量 Swift 菜单栏应用，读取同一份 `watchlist.json` 与插件 kv 的 `primary`，把自选列表中的每个标的平铺显示在系统菜单栏（深红涨、深绿跌，按自选顺序）；点击任一条展开菜单，显示全部自选、点击复制、刷新，并支持「订阅行情…」（按代码或名称搜索并写入 `watchlist.json`，与插件同步）与「管理订阅…」移除：
 
 ```sh
 cd desktop/QuoteWatchMenuBar

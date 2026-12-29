@@ -3,6 +3,10 @@ import Foundation
 
 private let maxWatchlistCount = 24
 
+// Deep red / deep green for strong contrast on the translucent menu bar.
+private let deepRedTone = NSColor(srgbRed: 0.48, green: 0.0, blue: 0.02, alpha: 1)
+private let deepGreenTone = NSColor(srgbRed: 0.0, green: 0.25, blue: 0.08, alpha: 1)
+
 private enum MarketPhase {
 	case open
 	case auction
@@ -32,8 +36,8 @@ private struct Quote {
 	}
 
 	var tone: NSColor? {
-		if change > 0.000001 { return .systemRed }
-		if change < -0.000001 { return .systemGreen }
+		if change > 0.000001 { return deepRedTone }
+		if change < -0.000001 { return deepGreenTone }
 		return nil
 	}
 }
