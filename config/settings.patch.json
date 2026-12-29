@@ -51,6 +51,14 @@
       "style": "text"
     },
     {
+      "id": "bailian-usage/quota",
+      "style": "text"
+    },
+    {
+      "id": "github-activity/feed",
+      "style": "text"
+    },
+    {
       "id": "marketplace/market",
       "style": "text"
     },
