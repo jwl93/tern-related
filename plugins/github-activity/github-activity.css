@@ -1,0 +1,3 @@
+#widgetbar .wg[data-widget='github-activity/feed'] .wg-v {
+  font-variant-numeric: tabular-nums;
+}

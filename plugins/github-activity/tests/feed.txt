@@ -1,0 +1,5 @@
+# Load smoke test: the host half registers the GitHub activity widget and
+# accepts the layout entry without errors.
+widgets set github-activity/feed@text
+wait 1500
+shot bar

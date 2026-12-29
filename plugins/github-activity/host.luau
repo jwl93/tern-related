@@ -1,0 +1,395 @@
+--!nonstrict
+-- GitHub activity widget: unread PR/Issue notifications and recently updated
+-- PRs/issues involving the authenticated user. Uses the gh CLI's existing
+-- login/keyring (no token is read or stored by this plugin).
+
+local widget = require("./widget")
+
+local REFRESH_MS = 60000
+local GH_TIMEOUT_MS = 20000
+local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
+
+local snap: any = tern.kv.get("snapshot") or {}
+local login: string = tostring(tern.kv.get("login") or "")
+local polling = false
+local pending = false
+local scheduled = false
+local poll: () -> ()
+
+local function trim(s: any): string
+	return (string.gsub(tostring(s or ""), "^%s+", ""):gsub("%s+$", ""))
+end
+
+local function clip(s: any, max: number): string
+	local text = tostring(s or "")
+	if #text <= max then
+		return text
+	end
+	return string.sub(text, 1, max - 1) .. "…"
+end
+
+local function gh_bin(): string
+	local explicit = tern.getenv("GH_BIN")
+	if explicit and explicit ~= "" then
+		return explicit
+	end
+	local candidates: { string } = {}
+	if HOME ~= "" then
+		table.insert(candidates, HOME .. "/.local/bin/gh")
+	end
+	if tern.runtime.os == "windows" then
+		local localapp = tern.getenv("LOCALAPPDATA")
+		if localapp and localapp ~= "" then
+			table.insert(candidates, localapp .. "/GitHubCLI/bin/gh.exe")
+		end
+		table.insert(candidates, "C:/Program Files/GitHub CLI/gh.exe")
+	else
+		table.insert(candidates, "/opt/homebrew/bin/gh")
+		table.insert(candidates, "/usr/local/bin/gh")
+		table.insert(candidates, "/usr/bin/gh")
+	end
+	for _, path in ipairs(candidates) do
+		if tern.fs.exists(path) then
+			return path
+		end
+	end
+	return "gh"
+end
+
+local function run_gh(args: { string }, callback: (any) -> ())
+	local argv: { string } = { gh_bin() }
+	for _, arg in ipairs(args) do
+		table.insert(argv, arg)
+	end
+	local settled = false
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = GH_TIMEOUT_MS }, function(result)
+		if settled then
+			return
+		end
+		settled = true
+		callback(result)
+	end)
+	if not ok and not settled then
+		settled = true
+		callback({ status = -1, stdout = "", stderr = tostring(err) })
+	end
+end
+
+local function error_detail(result: any): string
+	local stderr = trim(result and result.stderr or result and result.stdout or "")
+	if stderr == "" then
+		return "exit " .. tostring(result and result.status or "?")
+	end
+	return clip(stderr, 160)
+end
+
+-- Parse an RFC 3339 UTC timestamp to an epoch. `os.time` takes a local table,
+-- so undo the local offset to recover the UTC instant.
+local function parse_iso(s: any): number?
+	local y, mo, d, h, mi, sec = string.match(tostring(s or ""), "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+	if y == nil then
+		return nil
+	end
+	local naive = os.time({
+		year = tonumber(y),
+		month = tonumber(mo),
+		day = tonumber(d),
+		hour = tonumber(h),
+		min = tonumber(mi),
+		sec = tonumber(sec),
+		isdst = false,
+	})
+	if naive == nil then
+		return nil
+	end
+	local offset = os.time(os.date("*t", naive)) - os.time(os.date("!*t", naive))
+	return naive + offset
+end
+
+local function number_from_url(url: any): string?
+	local n = string.match(tostring(url or ""), "/(%d+)/?$")
+	return n
+end
+
+local function notification_url(n: any): string?
+	local subject = type(n) == "table" and n.subject or nil
+	local url = type(subject) == "table" and tostring(subject.url or "") or ""
+	local owner, repo, num = string.match(url, "/repos/([^/]+)/([^/]+)/pulls/(%d+)")
+	if owner ~= nil then
+		return "https://github.com/" .. owner .. "/" .. repo .. "/pull/" .. num
+	end
+	owner, repo, num = string.match(url, "/repos/([^/]+)/([^/]+)/issues/(%d+)")
+	if owner ~= nil then
+		return "https://github.com/" .. owner .. "/" .. repo .. "/issues/" .. num
+	end
+	local repo_full = type(n) == "table" and type(n.repository) == "table" and tostring(n.repository.full_name or "") or ""
+	local number = number_from_url(url)
+	if repo_full ~= "" and number ~= nil then
+		local path = "issues"
+		if type(subject) == "table" and tostring(subject.type or "") == "PullRequest" then
+			path = "pull"
+		end
+		return "https://github.com/" .. repo_full .. "/" .. path .. "/" .. number
+	end
+	return nil
+end
+
+local function notification_list(raw: any): { any }
+	local list: { any } = {}
+	if type(raw) ~= "table" then
+		return list
+	end
+	for _, n in ipairs(raw) do
+		if type(n) == "table" then
+			local subject = type(n.subject) == "table" and n.subject or {}
+			local kind = tostring(subject.type or "")
+			local unread = n.unread ~= false
+			if unread and (kind == "PullRequest" or kind == "Issue") then
+				local repo = ""
+				if type(n.repository) == "table" then
+					repo = tostring(n.repository.full_name or "")
+				end
+				local url = notification_url(n)
+				local number = number_from_url(subject.url)
+				table.insert(list, {
+					title = tostring(subject.title or "(无标题)"),
+					repo = repo,
+					number = number and tonumber(number) or nil,
+					url = url,
+					kind = kind,
+					reason = tostring(n.reason or ""),
+					updatedAt = parse_iso(n.updated_at),
+				})
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		return (tonumber(a.updatedAt) or 0) > (tonumber(b.updatedAt) or 0)
+	end)
+	return list
+end
+
+local function search_items(raw: any): { any }
+	local list: { any } = {}
+	if type(raw) ~= "table" or type(raw.items) ~= "table" then
+		return list
+	end
+	for _, item in ipairs(raw.items) do
+		if type(item) == "table" then
+			local repo = ""
+			local owner, name = string.match(tostring(item.repository_url or ""), "/repos/([^/]+)/([^/]+)/?$")
+			if owner ~= nil then
+				repo = owner .. "/" .. name
+			end
+			local is_pr = type(item.pull_request) == "table"
+			local merged = false
+			if is_pr and item.pull_request.merged_at ~= nil then
+				merged = true
+			end
+			table.insert(list, {
+				title = tostring(item.title or "(无标题)"),
+				repo = repo,
+				number = tonumber(item.number) or nil,
+				url = item.html_url,
+				kind = if is_pr then "pr" else "issue",
+				state = tostring(item.state or ""),
+				merged = merged,
+				comments = tonumber(item.comments) or 0,
+				updatedAt = parse_iso(item.updated_at),
+			})
+		end
+	end
+	return list
+end
+
+local function schedule()
+	if scheduled then
+		return
+	end
+	scheduled = true
+	tern.timer(REFRESH_MS, function()
+		scheduled = false
+		poll()
+	end)
+end
+
+poll = function()
+	if polling then
+		pending = true
+		return
+	end
+	polling = true
+
+	local function finish()
+		polling = false
+		if pending then
+			pending = false
+			poll()
+		else
+			schedule()
+		end
+	end
+
+	local function fail(message: string)
+		local base = if type(snap) == "table" then snap else {}
+		base.error = message
+		base.updatedAt = os.time()
+		snap = base
+		tern.kv.set("snapshot", snap)
+		tern.chrome.refresh()
+		finish()
+	end
+
+	local function fetch_search(user: string, count: number, notes: { any })
+		local args = {
+			"api",
+			"-X",
+			"GET",
+			"search/issues",
+			"-f",
+			"q=involves:" .. user,
+			"-f",
+			"sort=updated",
+			"-f",
+			"order=desc",
+			"-f",
+			"per_page=8",
+		}
+		run_gh(args, function(result)
+			if result.status == nil or result.status ~= 0 then
+				snap = {
+					count = count,
+					notifications = notes,
+					items = {},
+					totalCount = 0,
+					login = user,
+					updatedAt = os.time(),
+					error = "搜索动态失败: " .. error_detail(result),
+				}
+				tern.kv.set("snapshot", snap)
+				tern.chrome.refresh()
+				finish()
+				return
+			end
+			local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
+			if not okd or type(data) ~= "table" then
+				snap = {
+					count = count,
+					notifications = notes,
+					items = {},
+					totalCount = 0,
+					login = user,
+					updatedAt = os.time(),
+					error = "动态响应不是有效 JSON",
+				}
+				tern.kv.set("snapshot", snap)
+				tern.chrome.refresh()
+				finish()
+				return
+			end
+			local items = search_items(data)
+			if #items > 6 then
+				local trimmed: { any } = {}
+				for i = 1, 6 do
+					trimmed[i] = items[i]
+				end
+				items = trimmed
+			end
+			snap = {
+				count = count,
+				notifications = notes,
+				items = items,
+				totalCount = tonumber(data.total_count) or #items,
+				login = user,
+				updatedAt = os.time(),
+				error = nil,
+			}
+			tern.kv.set("snapshot", snap)
+			tern.chrome.refresh()
+			finish()
+		end)
+	end
+
+	run_gh({
+		"api",
+		"notifications?all=false&per_page=30",
+	}, function(result)
+		if result.status == nil or result.status ~= 0 then
+			fail("读取 GitHub 通知失败: " .. error_detail(result))
+			return
+		end
+		local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
+		if not okd or type(data) ~= "table" then
+			fail("GitHub 通知响应不是有效 JSON")
+			return
+		end
+		local notes = notification_list(data)
+		local count = #notes
+		local function with_user(user: string)
+			login = user
+			tern.kv.set("login", user)
+			fetch_search(user, count, notes)
+		end
+		if login ~= "" then
+			with_user(login)
+			return
+		end
+		run_gh({ "api", "user", "--jq", ".login" }, function(userResult)
+			if userResult.status == nil or userResult.status ~= 0 then
+				snap = {
+					count = count,
+					notifications = notes,
+					items = {},
+					totalCount = 0,
+					login = "",
+					updatedAt = os.time(),
+					error = "读取 GitHub 账号失败: " .. error_detail(userResult),
+				}
+				tern.kv.set("snapshot", snap)
+				tern.chrome.refresh()
+				finish()
+				return
+			end
+			local user = trim(userResult.stdout)
+			if user == "" then
+				snap = {
+					count = count,
+					notifications = notes,
+					items = {},
+					totalCount = 0,
+					login = "",
+					updatedAt = os.time(),
+					error = "gh 未返回 GitHub 用户名",
+				}
+				tern.kv.set("snapshot", snap)
+				tern.chrome.refresh()
+				finish()
+				return
+			end
+			with_user(user)
+		end)
+	end)
+end
+
+tern.chrome.widget("feed", {
+	name = "GitHub 动态",
+	description = "未读 PR / Issue 通知与最近 PR / Issue 动态（通过 gh CLI 登录态读取）",
+	icon = "pull",
+	styles = { "text" },
+	render = function()
+		return widget.build(snap)
+	end,
+})
+
+tern.on("widget_action", function(ev)
+	if ev.widget ~= "feed" then
+		return nil
+	end
+	if tostring(ev.row or "") == "refresh" and tostring(ev.act or "") == "refresh" then
+		poll()
+		return true
+	end
+	return nil
+end)
+
+poll()

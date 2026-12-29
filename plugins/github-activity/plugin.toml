@@ -1,0 +1,8 @@
+schema = 1
+id = "github-activity"
+name = "GitHub Activity"
+version = "0.1.0"
+description = "Widget-bar GitHub activity: unread PR / Issue notifications and recently updated PRs and issues involving you, read through the gh CLI."
+icon = "pull"
+host = "host.luau"
+styles = ["github-activity.css"]

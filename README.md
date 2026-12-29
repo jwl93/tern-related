@@ -36,6 +36,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `deepseek-usage` | DeepSeek 余额、今日用量与计费高峰/低谷小组件 |
 | `minimax-usage` | MiniMax Token Plan 订阅额度小组件（仅使用 MiniMax 模型时显示：本期/本周剩余、重置时间） |
 | `file-open` | 默认在新标签页打开文件 |
+| `github-activity` | GitHub 动态小组件：未读 PR / Issue 通知与最近 PR / Issue 动态 |
 | `marketplace` | Awesome Tern 插件市场，支持按类型/分类/来源筛选与搜索 |
 | `skill-market` | SkillHub 技能市场，支持远程搜索、安装/更新/卸载 agent 技能 |
 | `omp-commands` | 左侧「执行命令」面板（含任务清单与任务标签） |
@@ -53,6 +54,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | --- | --- |
 | `plugins/bailian-usage/` | 阿里云百炼 / 千问 AI 平台 Token Plan 订阅额度小组件：支持 omp 凭据里的百炼控制台 Cookie、环境变量 Cookie，以及千问平台 CLI 设备授权令牌（`login.py`）；仅在使用百炼模型时显示本月/7 天/5 小时剩余百分比、Credits、进度条、重置时间与套餐 |
 | `plugins/deepseek-usage/` | DeepSeek 余额与今日 omp 用量小组件；显示官方计费时段（高峰/低谷）、切换时间与规则；仅在聚焦 DeepSeek 模型时显示 |
+| `plugins/github-activity/` | GitHub 动态小组件：通过本机 `gh` CLI 登录态读取未读 PR / Issue 通知与最近相关 PR / Issue 动态；展示仓库编号、标题、状态、评论数、相对时间，点击打开链接，每 60 秒自动刷新 |
 | `plugins/minimax-usage/` | MiniMax Token Plan 订阅额度小组件：读取 omp 已注册的 MiniMax 凭据，仅在使用 MiniMax 模型时显示本期/本周剩余百分比、进度条、重置时间与请求计数 |
 | `plugins/marketplace/` | Awesome Tern 插件市场 |
 | `plugins/skill-market/` | SkillHub（腾讯国内技能镜像）技能市场：远程搜索、分类/来源/认证筛选、查看下载/收藏/作者/版本、zip 安装/更新/卸载到 `~/.agents/skills`，安装前提示脚本风险 |
