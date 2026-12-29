@@ -6,6 +6,7 @@ private let maxWatchlistCount = 24
 // High-contrast palette sampled from the reference dashboard: red #F2495C, green #73BF69.
 private let upTone = NSColor(srgbRed: 242.0 / 255.0, green: 73.0 / 255.0, blue: 92.0 / 255.0, alpha: 1)
 private let downTone = NSColor(srgbRed: 115.0 / 255.0, green: 191.0 / 255.0, blue: 105.0 / 255.0, alpha: 1)
+private let midGrayTone = NSColor(srgbRed: 0.62, green: 0.62, blue: 0.64, alpha: 1)
 
 private enum MarketPhase {
 	case open
@@ -28,24 +29,43 @@ private struct Quote {
 	let lowPrice: Double?
 
 	var displayPrice: String {
-		String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), price)
+		compact(price)
 	}
 
 	var displayPct: String {
-		String(format: "%@%.2f%%", locale: Locale(identifier: "en_US_POSIX"), changePct > 0.000001 ? "+" : "", changePct)
+		if changePct > 0.000001 {
+			return String(format: "+ %.2f%%", locale: Locale(identifier: "en_US_POSIX"), changePct)
+		}
+		if changePct < -0.000001 {
+			return String(format: "- %.2f%%", locale: Locale(identifier: "en_US_POSIX"), abs(changePct))
+		}
+		return "0.00%"
 	}
 
 	var line: String {
 		"\(name)  \(displayPrice)  \(displayPct)"
 	}
 
-	private func formattedPrice(_ value: Double?) -> String {
-		guard let value = value, value > 0 else { return "—" }
-		return String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
+	private func compact(_ value: Double) -> String {
+		var text = String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
+		if text.contains(".") {
+			while text.hasSuffix("0") { text.removeLast() }
+			if text.hasSuffix(".") { text.removeLast() }
+		}
+		return text
 	}
 
+	private func formattedPrice(_ value: Double?) -> String {
+		guard let value = value, value > 0 else { return "—" }
+		return compact(value)
+	}
+
+	var displayLow: String { formattedPrice(lowPrice) }
+	var displayOpen: String { formattedPrice(openPrice) }
+	var displayHigh: String { formattedPrice(highPrice) }
+
 	var menuBarText: String {
-		"\(name) \(displayPrice) \(displayPct) [最低: \(formattedPrice(lowPrice))  开盘: \(formattedPrice(openPrice))  最高: \(formattedPrice(highPrice))]"
+		"\(name) \(displayPrice) \(displayPct)  [\(displayLow) \(displayOpen) \(displayHigh)]"
 	}
 
 	var tone: NSColor? {
@@ -69,6 +89,9 @@ private func normalizeSymbol(_ raw: String) -> String? {
 	let lower = s.lowercased()
 	if lower.range(of: "^(hk|sh|sz)\\d+$", options: .regularExpression) != nil {
 		return lower
+	}
+	if lower.range(of: "^hk[a-z][a-z0-9.]*$", options: .regularExpression) != nil {
+		return "hk" + s.dropFirst(2).uppercased()
 	}
 	if lower.range(of: "^us[a-z0-9.]+$", options: .regularExpression) != nil {
 		return "us" + s.dropFirst(2).uppercased()
@@ -247,6 +270,25 @@ private func sparklineImage(spark: [Double], prevClose: Double, tone: NSColor) -
 	return image
 }
 
+private func menuBarAttributedTitle(for quote: Quote, font: NSFont) -> NSAttributedString {
+	let result = NSMutableAttributedString()
+	func append(_ text: String, _ color: NSColor) {
+		result.append(NSAttributedString(string: text, attributes: [
+			.font: font,
+			.foregroundColor: color,
+		]))
+	}
+	append("\(quote.name) \(quote.displayPrice) \(quote.displayPct)", quote.tone ?? .labelColor)
+	append("  [", midGrayTone)
+	append(quote.displayLow, quote.lowPrice == nil ? midGrayTone : downTone)
+	append(" ", midGrayTone)
+	append(quote.displayOpen, midGrayTone)
+	append(" ", midGrayTone)
+	append(quote.displayHigh, quote.highPrice == nil ? midGrayTone : upTone)
+	append("]", midGrayTone)
+	return result
+}
+
 private func parseQuote(id: String, data: Data) -> Quote? {
 	guard
 		let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -406,7 +448,8 @@ private func parseSmartbox(_ data: Data) -> [SymbolResult] {
 		guard fields.count >= 5 else { continue }
 		let market = fields[0].lowercased()
 		let secType = fields[4].uppercased()
-		guard ["hk", "sh", "sz", "us"].contains(market), secType.hasPrefix("GP") else { continue }
+		let isIndex = secType.hasPrefix("ZS")
+		guard ["hk", "sh", "sz", "us"].contains(market), secType.hasPrefix("GP") || isIndex else { continue }
 		let upperCode = fields[1].uppercased()
 		let id: String
 		let displayCode: String
@@ -421,12 +464,13 @@ private func parseSmartbox(_ data: Data) -> [SymbolResult] {
 		guard normalizeSymbol(id) != nil, !seen.contains(id) else { continue }
 		seen.insert(id)
 		let name = decodeSmartboxText(fields[2])
-		let tag: String
+		let baseTag: String
 		switch market {
-		case "hk": tag = "港股"
-		case "us": tag = "美股"
-		default: tag = "A股"
+		case "hk": baseTag = "港股"
+		case "us": baseTag = "美股"
+		default: baseTag = "A股"
 		}
+		let tag = isIndex ? "\(baseTag)指数" : baseTag
 		results.append(SymbolResult(id: id, code: displayCode, name: name, marketTag: tag))
 		if results.count >= 8 { break }
 	}
@@ -652,15 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				continue
 			}
 			if let quote = quotes[id] {
-				let text = quote.menuBarText
-				if let tone = quote.tone {
-					button.attributedTitle = NSAttributedString(string: text, attributes: [
-						.font: menuBarFont(),
-						.foregroundColor: tone,
-					])
-				} else {
-					button.title = text
-				}
+				button.attributedTitle = menuBarAttributedTitle(for: quote, font: menuBarFont())
 				if let image = sparklineImage(spark: quote.spark, prevClose: quote.prevClose, tone: quote.tone ?? .secondaryLabelColor) {
 					button.image = image
 					button.imagePosition = .imageRight
@@ -878,7 +914,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		activateForAlert()
 		let alert = NSAlert()
 		alert.messageText = "订阅行情"
-		alert.informativeText = "输入股票代码或名称（如 sh600519、hk00700、usNVDA、贵州茅台）"
+		alert.informativeText = "输入股票或指数代码/名称（如 sh600519、hk00700、usNVDA、sh000001、上证指数、创业板指）"
 		alert.addButton(withTitle: "订阅")
 		alert.addButton(withTitle: "取消")
 		let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
