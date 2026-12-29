@@ -16,7 +16,7 @@ local function pct(v: number?): string
 	if v == nil then
 		return "—"
 	end
-	return tostring(math.floor(v + 0.5)) .. "%"
+	return string.format("%.1f%%", v)
 end
 
 local function fraction(v: number?): number?
@@ -45,7 +45,7 @@ local function remainingText(remaining: number?): string
 		return "—"
 	end
 	local used = math.max(0, 100 - remaining)
-	return string.format("剩余 %d%%（已用 %d%%）", math.floor(remaining + 0.5), math.floor(used + 0.5))
+	return string.format("剩余 %.1f%%（已用 %.1f%%）", remaining, used)
 end
 
 local function trimNumber(n: number): string

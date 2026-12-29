@@ -7,5 +7,5 @@
 }
 
 #widgetbar .wg[data-widget='bailian-usage/quota'] .wg-v::before {
-  content: '百炼 100% · 12-31';
+  content: '百炼 100.0% · 12-31';
 }
