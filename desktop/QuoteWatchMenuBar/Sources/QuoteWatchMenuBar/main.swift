@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+private let maxWatchlistCount = 24
+
 private enum MarketPhase {
 	case open
 	case auction
@@ -90,7 +92,7 @@ private func decodeWatchlist(_ data: Data) -> [String]? {
 		guard let symbol = normalizeSymbol(text), !seen.contains(symbol) else { continue }
 		seen.insert(symbol)
 		out.append(symbol)
-		if out.count >= 24 { break }
+		if out.count >= maxWatchlistCount { break }
 	}
 	return out
 }
@@ -214,9 +216,99 @@ private final class QuoteService {
 		attempt(0, lastError: nil)
 	}
 
+	func search(query: String, completion: @escaping ([SymbolResult]?, String?) -> Void) {
+		var components = URLComponents(string: "https://smartbox.gtimg.cn/s3/")
+		components?.queryItems = [
+			URLQueryItem(name: "q", value: query),
+			URLQueryItem(name: "t", value: "all"),
+		]
+		guard let url = components?.url else {
+			completion(nil, "无效搜索地址")
+			return
+		}
+		var request = URLRequest(url: url)
+		request.timeoutInterval = 8
+		request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) QuoteWatchMenuBar", forHTTPHeaderField: "User-Agent")
+		session.dataTask(with: request) { data, response, error in
+			if let error = error {
+				completion(nil, "搜索失败: \(error.localizedDescription)")
+				return
+			}
+			if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+				completion(nil, "搜索失败: HTTP \(http.statusCode)")
+				return
+			}
+			guard let data = data else {
+				completion(nil, "搜索失败：空响应")
+				return
+			}
+			completion(parseSmartbox(data), nil)
+		}.resume()
+	}
+
 	private func parse(id: String, data: Data) -> Quote? {
 		parseQuote(id: id, data: data)
 	}
+}
+
+private struct SymbolResult {
+	let id: String
+	let code: String
+	let name: String
+	let marketTag: String
+}
+
+private func decodeSmartboxText(_ raw: String) -> String {
+	guard let data = "\"\(raw)\"".data(using: .utf8),
+		let decoded = try? JSONDecoder().decode(String.self, from: data)
+	else {
+		return raw
+	}
+	return decoded
+}
+
+private func parseSmartbox(_ data: Data) -> [SymbolResult] {
+	guard
+		let text = String(data: data, encoding: .utf8),
+		let first = text.firstIndex(of: "\""),
+		let last = text.lastIndex(of: "\""),
+		first < last
+	else {
+		return []
+	}
+	let payload = text[text.index(after: first)..<last]
+	var results: [SymbolResult] = []
+	var seen = Set<String>()
+	for chunk in payload.split(separator: "^", omittingEmptySubsequences: true) {
+		let fields = chunk.split(separator: "~", omittingEmptySubsequences: false).map(String.init)
+		guard fields.count >= 5 else { continue }
+		let market = fields[0].lowercased()
+		let secType = fields[4].uppercased()
+		guard ["hk", "sh", "sz", "us"].contains(market), secType.hasPrefix("GP") else { continue }
+		let upperCode = fields[1].uppercased()
+		let id: String
+		let displayCode: String
+		if market == "us" {
+			let base = upperCode.split(separator: ".").first.map(String.init) ?? upperCode
+			id = "us" + base
+			displayCode = base
+		} else {
+			id = market + upperCode
+			displayCode = upperCode
+		}
+		guard normalizeSymbol(id) != nil, !seen.contains(id) else { continue }
+		seen.insert(id)
+		let name = decodeSmartboxText(fields[2])
+		let tag: String
+		switch market {
+		case "hk": tag = "港股"
+		case "us": tag = "美股"
+		default: tag = "A股"
+		}
+		results.append(SymbolResult(id: id, code: displayCode, name: name, marketTag: tag))
+		if results.count >= 8 { break }
+	}
+	return results
 }
 
 private func marketPhase(for id: String, now: Date = Date()) -> MarketPhase {
@@ -258,7 +350,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		.appendingPathComponent("Library/Application Support/Tern/plugin-data/quote-watch/kv.json")
 
 	private let service = QuoteService()
-	private var statusItem: NSStatusItem?
+	private var statusItems: [String: NSStatusItem] = [:]
+	private var statusOrder: [String] = []
 	private var timer: Timer?
 	private var isFetching = false
 	private var pendingRefresh = false
@@ -270,26 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private var intervalSeconds = 30
 	private var loadError: String?
 	private var isMenuOpen = false
-	private var needsMenuRebuild = false
-
-	private var primaryQuote: Quote? {
-		if let quote = quotes[primary] { return quote }
-		for id in order {
-			if let quote = quotes[id] { return quote }
-		}
-		return nil
-	}
+	private var needsPresentationRefresh = false
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
 		NSApp.setActivationPolicy(.accessory)
-		let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-		if let button = item.button {
-			button.title = "行情…"
-			button.toolTip = "自选行情"
-		}
-		statusItem = item
-		rebuildMenu()
-		updateStatusItem()
 		poll()
 	}
 
@@ -354,8 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 		loadWatchlistAndPrimary()
 		computeStatus()
-		rebuildMenu()
-		updateStatusItem()
+		refreshPresentation()
 		guard !order.isEmpty else {
 			scheduleNext()
 			return
@@ -391,8 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			self.quotes = self.quotes.filter { allowed.contains($0.key) }
 			self.errors = self.errors.filter { allowed.contains($0.key) }
 			self.computeStatus()
-			self.rebuildMenu()
-			self.updateStatusItem()
+			self.refreshPresentation()
 			if self.pendingRefresh {
 				self.pendingRefresh = false
 				self.poll()
@@ -415,37 +490,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		NSFont.menuBarFont(ofSize: 0)
 	}
 
-	private func updateStatusItem() {
-		guard let button = statusItem?.button else { return }
-		if let quote = primaryQuote {
-			let text = "\(quote.name) \(quote.displayPrice) \(quote.displayPct)"
-			if let tone = quote.tone {
-				button.attributedTitle = NSAttributedString(string: text, attributes: [
-					.font: menuBarFont(),
-					.foregroundColor: tone,
-				])
-			} else {
-				button.title = text
-			}
-			button.toolTip = "\(quote.line) · 更新 \(quote.updatedText)"
-		} else if let err = loadError {
-			button.title = "行情—"
-			button.toolTip = err
-		} else if let id = order.first, let err = errors[id] {
-			button.title = "行情—"
-			button.toolTip = "\(id): \(err)"
-		} else {
-			button.title = "行情…"
-			button.toolTip = "自选行情"
+	private func refreshPresentation() {
+		if isMenuOpen {
+			needsPresentationRefresh = true
+			return
+		}
+		needsPresentationRefresh = false
+		syncStatusItems()
+		updateStatusItems()
+		rebuildMenus()
+	}
+
+	private func syncStatusItems() {
+		let desired = order.isEmpty ? [""] : order
+		guard desired != statusOrder else { return }
+		for item in statusItems.values {
+			NSStatusBar.system.removeStatusItem(item)
+		}
+		statusItems.removeAll()
+		statusOrder = desired
+		// NSStatusBar inserts each new item to the left of existing ones.
+		for id in desired.reversed() {
+			statusItems[id] = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 		}
 	}
 
-	private func rebuildMenu() {
-		if isMenuOpen {
-			needsMenuRebuild = true
-			return
+	private func updateStatusItems() {
+		for id in statusOrder {
+			guard let button = statusItems[id]?.button else { continue }
+			if id.isEmpty {
+				if let err = loadError {
+					button.title = "行情—"
+					button.toolTip = err
+				} else {
+					button.title = "行情…"
+					button.toolTip = "自选行情"
+				}
+				continue
+			}
+			if let quote = quotes[id] {
+				let text = "\(quote.name) \(quote.displayPrice) \(quote.displayPct)"
+				if let tone = quote.tone {
+					button.attributedTitle = NSAttributedString(string: text, attributes: [
+						.font: menuBarFont(),
+						.foregroundColor: tone,
+					])
+				} else {
+					button.title = text
+				}
+				var tooltip = "\(quote.line) · 更新 \(quote.updatedText)"
+				if let err = errors[id] {
+					tooltip += " · 本次刷新失败: \(err)"
+				}
+				button.toolTip = tooltip
+			} else if let err = errors[id] {
+				button.title = "\(id) 行情—"
+				button.toolTip = err
+			} else {
+				button.title = "\(id) 行情…"
+				button.toolTip = "\(id) 加载中"
+			}
 		}
-		needsMenuRebuild = false
+	}
+
+	private func rebuildMenus() {
+		for item in statusItems.values {
+			item.menu = makeMenu()
+		}
+	}
+
+	private func makeMenu() -> NSMenu {
 		let menu = NSMenu()
 		menu.delegate = self
 		menu.autoenablesItems = false
@@ -500,6 +614,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		refresh.target = self
 		menu.addItem(refresh)
 
+		let subscribe = NSMenuItem(title: "订阅行情…", action: #selector(subscribeSymbol), keyEquivalent: "")
+		subscribe.target = self
+		menu.addItem(subscribe)
+
+		let manage = NSMenuItem(title: "管理订阅…", action: #selector(manageSubscriptions), keyEquivalent: "")
+		manage.target = self
+		menu.addItem(manage)
+
 		let reveal = NSMenuItem(title: "在 Finder 显示自选文件", action: #selector(revealWatchlist), keyEquivalent: "")
 		reveal.target = self
 		menu.addItem(reveal)
@@ -508,8 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		let quit = NSMenuItem(title: "退出", action: #selector(quitApp), keyEquivalent: "q")
 		quit.target = self
 		menu.addItem(quit)
-
-		statusItem?.menu = menu
+		return menu
 	}
 
 	func menuWillOpen(_ menu: NSMenu) {
@@ -518,8 +639,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	func menuDidClose(_ menu: NSMenu) {
 		isMenuOpen = false
-		if needsMenuRebuild {
-			rebuildMenu()
+		if needsPresentationRefresh {
+			needsPresentationRefresh = false
+			DispatchQueue.main.async { [weak self] in
+				self?.refreshPresentation()
+			}
 		}
 	}
 
@@ -532,6 +656,157 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	@objc private func refreshNow() {
 		poll()
+	}
+
+	private func writeWatchlist(_ ids: [String]) -> Bool {
+		do {
+			let directory = watchlistURL.deletingLastPathComponent()
+			try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+			let text = "[" + ids.map { "\"\($0)\"" }.joined(separator: ", ") + "]\n"
+			try text.write(to: watchlistURL, atomically: true, encoding: .utf8)
+			return true
+		} catch {
+			showAlert("保存自选文件失败", error.localizedDescription)
+			return false
+		}
+	}
+
+	private func activateForAlert() {
+		NSApp.activate(ignoringOtherApps: true)
+	}
+
+	private func showAlert(_ title: String, _ message: String = "") {
+		activateForAlert()
+		let alert = NSAlert()
+		alert.messageText = title
+		alert.informativeText = message
+		alert.addButton(withTitle: "好")
+		alert.runModal()
+	}
+
+	private func addSubscription(_ id: String) {
+		loadWatchlistAndPrimary()
+		if let loadError = loadError, FileManager.default.fileExists(atPath: watchlistURL.path) {
+			showAlert("无法修改自选文件", loadError)
+			return
+		}
+		if order.contains(id) {
+			let name = quotes[id]?.name ?? id
+			showAlert("已在自选中", "\(name)（\(id)）已经订阅")
+			return
+		}
+		if order.count >= maxWatchlistCount {
+			showAlert("自选已满", "最多订阅 \(maxWatchlistCount) 个行情")
+			return
+		}
+		var updated = order
+		updated.append(id)
+		guard writeWatchlist(updated) else { return }
+		loadWatchlistAndPrimary()
+		computeStatus()
+		refreshPresentation()
+		poll()
+	}
+
+	private func removeSubscription(_ id: String) {
+		loadWatchlistAndPrimary()
+		if let loadError = loadError {
+			showAlert("无法修改自选文件", loadError)
+			return
+		}
+		var updated = order
+		let before = updated.count
+		updated.removeAll { $0 == id }
+		guard updated.count != before else { return }
+		guard writeWatchlist(updated) else { return }
+		loadWatchlistAndPrimary()
+		computeStatus()
+		refreshPresentation()
+		poll()
+	}
+
+	private func pickSearchResult(_ results: [SymbolResult]) {
+		activateForAlert()
+		let alert = NSAlert()
+		alert.messageText = "选择要订阅的行情"
+		alert.informativeText = "找到 \(results.count) 个匹配结果"
+		alert.addButton(withTitle: "订阅")
+		alert.addButton(withTitle: "取消")
+		let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
+		popup.addItems(withTitles: results.map { "\($0.name)  \($0.marketTag) \($0.code)" })
+		alert.accessoryView = popup
+		alert.window.initialFirstResponder = popup
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let index = popup.indexOfSelectedItem
+		guard index >= 0, index < results.count else { return }
+		addSubscription(results[index].id)
+	}
+
+	@objc private func subscribeSymbol() {
+		activateForAlert()
+		let alert = NSAlert()
+		alert.messageText = "订阅行情"
+		alert.informativeText = "输入股票代码或名称（如 sh600519、hk00700、usNVDA、贵州茅台）"
+		alert.addButton(withTitle: "订阅")
+		alert.addButton(withTitle: "取消")
+		let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+		input.placeholderString = "代码或名称"
+		alert.accessoryView = input
+		alert.window.initialFirstResponder = input
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let raw = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !raw.isEmpty else { return }
+		if let id = normalizeSymbol(raw) {
+			addSubscription(id)
+			return
+		}
+		service.search(query: raw) { [weak self] results, error in
+			DispatchQueue.main.async {
+				guard let self = self else { return }
+				if let error = error {
+					self.showAlert("搜索失败", error)
+					return
+				}
+				guard let results = results, !results.isEmpty else {
+					self.showAlert("未找到匹配的行情", "没有找到与“\(raw)”匹配的股票")
+					return
+				}
+				if results.count == 1 {
+					self.addSubscription(results[0].id)
+				} else {
+					self.pickSearchResult(results)
+				}
+			}
+		}
+	}
+
+	@objc private func manageSubscriptions() {
+		while true {
+			loadWatchlistAndPrimary()
+			guard !order.isEmpty else {
+				showAlert("暂无订阅", "先使用“订阅行情…”添加行情")
+				return
+			}
+			activateForAlert()
+			let alert = NSAlert()
+			alert.messageText = "管理订阅"
+			alert.informativeText = "选择要取消订阅的行情（共 \(order.count) 个）"
+			alert.addButton(withTitle: "完成")
+			alert.addButton(withTitle: "取消订阅")
+			let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
+			popup.addItems(withTitles: order.map { id in
+				if let quote = quotes[id] { return "\(quote.name)  \(id)" }
+				return id
+			})
+			alert.accessoryView = popup
+			alert.window.initialFirstResponder = popup
+			let response = alert.runModal()
+			guard response == .alertSecondButtonReturn else { return }
+			let index = popup.indexOfSelectedItem
+			guard index >= 0, index < order.count else { return }
+			removeSubscription(order[index])
+			if order.isEmpty { return }
+		}
 	}
 
 	@objc private func revealWatchlist() {

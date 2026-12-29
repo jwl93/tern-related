@@ -2,9 +2,10 @@
 
 A tiny macOS menu bar app for the same watchlist as the Tern `quote-watch` plugin. It reads `watchlist.json` and `kv.json` from Tern's plugin data directory, so symbols added in Tern and the primary symbol set in Tern's widget card are picked up automatically.
 
-- Menu bar text: `名称 价格 涨跌幅` for the primary symbol (red up, green down).
-- Dropdown: every watched symbol with price and percent change; click a row to copy it.
-- `刷新` refreshes immediately; `在 Finder 显示自选文件` reveals the watchlist; `退出` quits.
+- Every watched symbol is tiled as its own menu bar item in watchlist order (`名称 价格 涨跌幅`, red up / green down).
+- Clicking any item opens one shared dropdown: every watched symbol (primary marked with `●`), click a row to copy it, current market status, `刷新`, `订阅行情…`, `管理订阅…`, `在 Finder 显示自选文件`, `退出`.
+- `订阅行情…` accepts a code (`sh600519`, `hk00700`, `usNVDA`, bare codes) or a name (`贵州茅台`, `腾讯`) and searches Tencent smartbox for matching stocks; the result is appended to the same `watchlist.json` (max 24) and picked up by Tern's widget automatically.
+- `管理订阅…` removes a symbol from `watchlist.json`.
 - Polls every 5 seconds during trading or pre-open auctions (HK 09:00–09:30, A-share 09:15–09:30) and every 30 seconds while closed.
 - Uses the same Tencent quote endpoint and `ifzq.gtimg.cn` → `proxy.finance.qq.com` fallback as the plugin.
 
@@ -15,9 +16,9 @@ A tiny macOS menu bar app for the same watchlist as the Tern `quote-watch` plugi
 ./build.sh --install  # copy to ~/Applications and launch
 ```
 
-The app is an accessory (`LSUIElement`) app: it has no Dock icon and lives only in the menu bar. To start it at login, add it under System Settings › General › Login Items. It is not sandboxed and only reads Tern's local plugin data plus the quote endpoint.
+The app is an accessory (`LSUIElement`) app: it has no Dock icon and lives only in the menu bar. To start it at login, add it under System Settings › General › Login Items. It is not sandboxed and only reads/writes Tern's local plugin data plus the quote/search endpoints.
 
 ## Data locations
 
 - Watchlist: `~/Library/Application Support/Tern/plugin-data/quote-watch/watchlist.json`
-- Primary symbol: `primary` in `~/Library/Application Support/Tern/plugin-data/quote-watch/kv.json`
+- Primary symbol: `primary` in `~/Library/Application Support/Tern/plugin-data/quote-watch/kv.json` (marks the Tern widget's pinned symbol; the menu bar shows all watchlist symbols).
