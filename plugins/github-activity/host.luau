@@ -169,6 +169,61 @@ local function notification_list(raw: any): { any }
 	return list
 end
 
+local function augment_pr_states(notes: { any }, callback: ({ any }) -> ())
+	local parts: { string } = {}
+	local targets: { any } = {}
+	for _, n in ipairs(notes) do
+		if n.kind == "PullRequest" and n.number ~= nil and n.repo ~= "" then
+			local owner, name = string.match(tostring(n.repo), "^([^/]+)/(.+)$")
+			if owner ~= nil then
+				local idx = #targets + 1
+				table.insert(targets, n)
+				table.insert(parts, string.format(
+					'p%d: repository(owner: "%s", name: "%s") { pullRequest(number: %d) { state merged } }',
+					idx,
+					owner,
+					name,
+					n.number
+				))
+			end
+		end
+	end
+	if #targets == 0 then
+		callback(notes)
+		return
+	end
+	local query = "query { " .. table.concat(parts, " ") .. " }"
+	run_gh({ "api", "graphql", "-f", "query=" .. query }, function(result)
+		if result.status == 0 then
+			local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
+			if okd and type(data) == "table" and type(data.data) == "table" then
+				for i, n in ipairs(targets) do
+					local p = data.data["p" .. tostring(i)]
+					if type(p) == "table" and type(p.pullRequest) == "table" then
+						n.state = tostring(p.pullRequest.state or "")
+						n.merged = p.pullRequest.merged == true
+					end
+				end
+			end
+		end
+		callback(notes)
+	end)
+end
+
+local function notification_counts(notes: { any }): (number, number)
+	local active = 0
+	local completed = 0
+	for _, n in ipairs(notes) do
+		local is_pr = n.kind == "PullRequest"
+		if is_pr and (n.merged == true or tostring(n.state or "") == "closed") then
+			completed = completed + 1
+		else
+			active = active + 1
+		end
+	end
+	return active, completed
+end
+
 local function search_items(raw: any): { any }
 	local list: { any } = {}
 	if type(raw) ~= "table" or type(raw.items) ~= "table" then
@@ -240,8 +295,9 @@ poll = function()
 		finish()
 	end
 
-	local function fetch_search(user: string, count: number, notes: { any })
-		local args = {
+		local function fetch_search(user: string, notes: { any })
+			local count, completedCount = notification_counts(notes)
+			local args = {
 			"api",
 			"-X",
 			"GET",
@@ -253,12 +309,13 @@ poll = function()
 			"-f",
 			"order=desc",
 			"-f",
-			"per_page=8",
+			"per_page=10",
 		}
 		run_gh(args, function(result)
 			if result.status == nil or result.status ~= 0 then
 				snap = {
 					count = count,
+					completedCount = completedCount,
 					notifications = notes,
 					items = {},
 					totalCount = 0,
@@ -275,6 +332,7 @@ poll = function()
 			if not okd or type(data) ~= "table" then
 				snap = {
 					count = count,
+					completedCount = completedCount,
 					notifications = notes,
 					items = {},
 					totalCount = 0,
@@ -287,23 +345,24 @@ poll = function()
 				finish()
 				return
 			end
-			local items = search_items(data)
-			if #items > 6 then
-				local trimmed: { any } = {}
-				for i = 1, 6 do
-					trimmed[i] = items[i]
+				local items = search_items(data)
+				if #items > 10 then
+					local trimmed: { any } = {}
+					for i = 1, 10 do
+						trimmed[i] = items[i]
+					end
+					items = trimmed
 				end
-				items = trimmed
-			end
-			snap = {
-				count = count,
-				notifications = notes,
-				items = items,
-				totalCount = tonumber(data.total_count) or #items,
-				login = user,
-				updatedAt = os.time(),
-				error = nil,
-			}
+				snap = {
+					count = count,
+					completedCount = completedCount,
+					notifications = notes,
+					items = items,
+					totalCount = tonumber(data.total_count) or #items,
+					login = user,
+					updatedAt = os.time(),
+					error = nil,
+				}
 			tern.kv.set("snapshot", snap)
 			tern.chrome.refresh()
 			finish()
@@ -323,13 +382,15 @@ poll = function()
 			fail("GitHub 通知响应不是有效 JSON")
 			return
 		end
-		local notes = notification_list(data)
-		local count = #notes
-		local function with_user(user: string)
-			login = user
-			tern.kv.set("login", user)
-			fetch_search(user, count, notes)
-		end
+			local notes = notification_list(data)
+			local count, completedCount = notification_counts(notes)
+			local function with_user(user: string)
+				login = user
+				tern.kv.set("login", user)
+				augment_pr_states(notes, function(classified)
+					fetch_search(user, classified)
+				end)
+			end
 		if login ~= "" then
 			with_user(login)
 			return
@@ -338,6 +399,7 @@ poll = function()
 			if userResult.status == nil or userResult.status ~= 0 then
 				snap = {
 					count = count,
+					completedCount = completedCount,
 					notifications = notes,
 					items = {},
 					totalCount = 0,
@@ -354,6 +416,7 @@ poll = function()
 			if user == "" then
 				snap = {
 					count = count,
+					completedCount = completedCount,
 					notifications = notes,
 					items = {},
 					totalCount = 0,

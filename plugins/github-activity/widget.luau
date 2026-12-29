@@ -75,16 +75,23 @@ end
 
 local function stateLabel(item: any): string
 	local state = tostring(item.state or "")
-	if state == "open" then
-		return "打开"
-	end
 	if item.merged then
 		return "已合并"
+	end
+	if state == "open" then
+		return "打开"
 	end
 	if state == "closed" then
 		return "已关闭"
 	end
 	return state
+end
+
+local function isCompletedPR(n: any): boolean
+	if type(n) ~= "table" or n.kind ~= "PullRequest" then
+		return false
+	end
+	return n.merged == true or tostring(n.state or "") == "closed"
 end
 
 local function safeHref(url: any): string?
@@ -95,88 +102,81 @@ local function safeHref(url: any): string?
 	return nil
 end
 
-local function addNotificationRows(rows: { any }, notes: any, max: number)
+local function addNotificationRows(rows: { any }, notes: { any }, max: number, tone: string?, completed: boolean?)
 	local shown = 0
-	if type(notes) == "table" then
-		for _, n in ipairs(notes) do
-			if shown >= max then
-				break
-			end
-			if type(n) == "table" then
-				local ref = tostring(n.repo or "")
-				if n.number ~= nil then
-					ref = ref .. " #" .. tostring(n.number)
-				end
-				local parts = { kindLabel(n.kind) }
-				if tostring(n.reason or "") ~= "" then
-					table.insert(parts, reasonLabel(n.reason))
-				end
-				local when = relativeTime(num(n.updatedAt))
-				if when ~= "" then
-					table.insert(parts, when)
-				end
-				local row: any = {
-					label = clip(ref, 48),
-					text = clip(tostring(n.title or "(无标题)") .. " · " .. table.concat(parts, " · "), 190),
-					tone = "accent",
-				}
-				local href = safeHref(n.url)
-				if href ~= nil then
-					row.href = href
-				end
-				table.insert(rows, row)
-				shown = shown + 1
-			end
+	for _, n in ipairs(notes) do
+		if shown >= max then
+			break
 		end
-	end
-	if shown == 0 then
-		table.insert(rows, { label = "通知", text = "没有未读 PR / Issue 通知", tone = "muted" })
+		if type(n) == "table" then
+			local ref = tostring(n.repo or "")
+			if n.number ~= nil then
+				ref = ref .. " #" .. tostring(n.number)
+			end
+			local parts = { kindLabel(n.kind) }
+			if completed then
+				table.insert(parts, stateLabel(n))
+			end
+			if tostring(n.reason or "") ~= "" then
+				table.insert(parts, reasonLabel(n.reason))
+			end
+			local when = relativeTime(num(n.updatedAt))
+			if when ~= "" then
+				table.insert(parts, when)
+			end
+			local row: any = {
+				label = clip(ref, 48),
+				text = clip(tostring(n.title or "(无标题)") .. " · " .. table.concat(parts, " · "), 190),
+				tone = tone or "accent",
+			}
+			local href = safeHref(n.url)
+			if href ~= nil then
+				row.href = href
+			end
+			table.insert(rows, row)
+			shown = shown + 1
+		end
 	end
 end
 
-local function addItemRows(rows: { any }, items: any, max: number)
+local function addItemRows(rows: { any }, items: { any }, max: number)
 	local shown = 0
-	if type(items) == "table" then
-		for _, it in ipairs(items) do
-			if shown >= max then
-				break
-			end
-			if type(it) == "table" then
-				local ref = tostring(it.repo or "")
-				if it.number ~= nil then
-					ref = ref .. " #" .. tostring(it.number)
-				end
-				local parts = { kindLabel(it.kind), stateLabel(it) }
-				local comments = num(it.comments)
-				if comments and comments > 0 then
-					table.insert(parts, tostring(comments) .. " 条评论")
-				end
-				local when = relativeTime(num(it.updatedAt))
-				if when ~= "" then
-					table.insert(parts, when)
-				end
-				local tone = "muted"
-				if tostring(it.state or "") == "open" then
-					tone = "ok"
-				elseif it.merged then
-					tone = "ok"
-				end
-				local row: any = {
-					label = clip(ref, 48),
-					text = clip(tostring(it.title or "(无标题)") .. " · " .. table.concat(parts, " · "), 190),
-					tone = tone,
-				}
-				local href = safeHref(it.url)
-				if href ~= nil then
-					row.href = href
-				end
-				table.insert(rows, row)
-				shown = shown + 1
-			end
+	for _, it in ipairs(items) do
+		if shown >= max then
+			break
 		end
-	end
-	if shown == 0 then
-		table.insert(rows, { label = "动态", text = "暂无最近 PR / Issue 动态", tone = "muted" })
+		if type(it) == "table" then
+			local ref = tostring(it.repo or "")
+			if it.number ~= nil then
+				ref = ref .. " #" .. tostring(it.number)
+			end
+			local parts = { kindLabel(it.kind), stateLabel(it) }
+			local comments = num(it.comments)
+			if comments and comments > 0 then
+				table.insert(parts, tostring(comments) .. " 条评论")
+			end
+			local when = relativeTime(num(it.updatedAt))
+			if when ~= "" then
+				table.insert(parts, when)
+			end
+			local tone = "muted"
+			if tostring(it.state or "") == "open" then
+				tone = "ok"
+			elseif it.merged then
+				tone = "ok"
+			end
+			local row: any = {
+				label = clip(ref, 48),
+				text = clip(tostring(it.title or "(无标题)") .. " · " .. table.concat(parts, " · "), 190),
+				tone = tone,
+			}
+			local href = safeHref(it.url)
+			if href ~= nil then
+				row.href = href
+			end
+			table.insert(rows, row)
+			shown = shown + 1
+		end
 	end
 end
 
@@ -191,15 +191,43 @@ function M.build(snap: any): any
 		}
 	end
 
-	local count = num(snap.count) or 0
 	local notes = if type(snap.notifications) == "table" then snap.notifications else {}
 	local items = if type(snap.items) == "table" then snap.items else {}
-	local total = num(snap.totalCount) or #items
 	local err = snap.error
 
-	local text = "GitHub " .. tostring(count)
+	local open_pr: { any } = {}
+	local issue_notes: { any } = {}
+	local done_pr: { any } = {}
+	for _, n in ipairs(notes) do
+		if type(n) == "table" then
+			if n.kind == "PullRequest" then
+				if isCompletedPR(n) then
+					table.insert(done_pr, n)
+				else
+					table.insert(open_pr, n)
+				end
+			else
+				table.insert(issue_notes, n)
+			end
+		end
+	end
+	local pr_items: { any } = {}
+	local issue_items: { any } = {}
+	for _, it in ipairs(items) do
+		if type(it) == "table" then
+			if tostring(it.kind or "") == "pr" then
+				table.insert(pr_items, it)
+			else
+				table.insert(issue_items, it)
+			end
+		end
+	end
+
+	local active = #open_pr + #issue_notes
+	local completed = #done_pr
+	local text = "GitHub " .. tostring(active)
 	local tone: string? = nil
-	if count > 0 then
+	if active > 0 then
 		tone = "accent"
 	elseif err ~= nil then
 		tone = "error"
@@ -211,25 +239,41 @@ function M.build(snap: any): any
 	if err ~= nil then
 		table.insert(rows, { label = "错误", text = clip(err, 180), tone = "error" })
 	end
-	table.insert(rows, {
-		heading = true,
-		text = "未读 PR / Issue（" .. tostring(count) .. "）",
-	})
-	addNotificationRows(rows, notes, 5)
-	table.insert(rows, {
-		heading = true,
-		text = "最近动态（共 " .. tostring(total) .. " 项）",
-	})
-	addItemRows(rows, items, 5)
 
-	local login = tostring(snap.login or "")
-	if login ~= "" then
-		table.insert(rows, {
-			label = "账号",
-			text = login .. " · gh CLI",
-			tone = "muted",
-		})
+	if active == 0 and completed == 0 then
+		table.insert(rows, { heading = true, text = "未读 PR / Issue（0）" })
+		table.insert(rows, { label = "通知", text = "没有未读 PR / Issue 通知", tone = "muted" })
+	else
+		if #open_pr > 0 then
+			table.insert(rows, { heading = true, text = "未读 PR（" .. tostring(#open_pr) .. "）" })
+			addNotificationRows(rows, open_pr, 3, "accent", false)
+		end
+		if #issue_notes > 0 then
+			table.insert(rows, { heading = true, text = "未读 Issue（" .. tostring(#issue_notes) .. "）" })
+			addNotificationRows(rows, issue_notes, 3, "accent", false)
+		end
+		if completed > 0 then
+			table.insert(rows, {
+				heading = true,
+				text = "已合并 / 已关闭 PR（" .. tostring(completed) .. "）· 不计未读",
+			})
+			addNotificationRows(rows, done_pr, 2, "muted", true)
+		end
 	end
+
+	if #pr_items > 0 then
+		table.insert(rows, { heading = true, text = "最近 PR 动态" })
+		addItemRows(rows, pr_items, 2)
+	end
+	if #issue_items > 0 then
+		table.insert(rows, { heading = true, text = "最近 Issue 动态" })
+		addItemRows(rows, issue_items, 2)
+	end
+	if #pr_items == 0 and #issue_items == 0 then
+		table.insert(rows, { heading = true, text = "最近动态" })
+		table.insert(rows, { label = "动态", text = "暂无最近 PR / Issue 动态", tone = "muted" })
+	end
+
 	local updatedAt = num(snap.updatedAt)
 	local updatedText = "—"
 	if updatedAt ~= nil then
@@ -248,7 +292,11 @@ function M.build(snap: any): any
 	})
 
 	local titleParts = { "GitHub 动态" }
-	table.insert(titleParts, "未读 PR/Issue " .. tostring(count))
+	table.insert(titleParts, "未读 PR/Issue " .. tostring(active))
+	if completed > 0 then
+		table.insert(titleParts, "已完结 PR " .. tostring(completed))
+	end
+	local login = tostring(snap.login or "")
 	if login ~= "" then
 		table.insert(titleParts, login)
 	end

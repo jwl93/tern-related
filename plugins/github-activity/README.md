@@ -10,12 +10,14 @@ tern plugin install github.com/jwl93/tern-related/plugins/github-activity
 
 然后在 Tern 的 widget bar 编辑器里启用 **GitHub 动态**（或配置 `github-activity/feed@text`）。首次使用前确认 `gh auth login` 已登录（当前账号 `jwl93` 也可通过 `GH_TOKEN` / `GITHUB_TOKEN` 或 gh 自身的认证提供）。
 
-- 小组件栏显示 `GitHub N`，其中 N 是未读的 Pull Request / Issue 通知数量。
-- 悬停卡片：
-  - **未读 PR / Issue**：仓库、编号、类型、原因（请求 Review / 提到我 / 评论等）、相对时间和标题；点击在 Tern 的链接打开方式下打开。
-  - **最近动态**：`involves:<你的 GitHub 用户名>` 中最近更新的 PR / Issue，显示仓库编号、类型、状态（打开 / 已合并 / 已关闭）、评论数、相对时间和标题。
-  - 点击「刷新」立即更新；每 60 秒自动刷新一次。
-- 数据请求只读 GitHub API 的 `/notifications` 和 `/search/issues`，不会将通知标为已读。
+- 小组件栏显示 `GitHub N`，其中 N 是仍未完结的未读 PR / Issue 数量；已合并或已关闭的 PR 不计入 N。
+- 悬停卡片按类型和状态分开：
+  - **未读 PR**：仍未合并/未关闭的未读 PR。
+  - **未读 Issue**：未读 Issue 通知。
+  - **已合并 / 已关闭 PR**：已完成的 PR 通知单独列出并标注「不计未读」，避免把已看完的已合并 PR 当成待处理。
+  - **最近 PR 动态** / **最近 Issue 动态**：`involves:<你的 GitHub 用户名>` 中最近更新的 PR 和 Issue 分开显示，包含仓库编号、状态（打开 / 已合并 / 已关闭）、评论数、相对时间和标题。
+  - 每行可点击打开 GitHub；点击「刷新」立即更新；每 60 秒自动刷新一次。
+- 数据请求只读 GitHub API 的 `/notifications`、`/search/issues` 和 GraphQL 的 PR 状态查询，不会将通知标为已读。
 
 ## 需要的环境
 
