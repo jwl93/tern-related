@@ -133,6 +133,11 @@ local function addNotificationRows(rows: { any }, notes: { any }, max: number, t
 			if href ~= nil then
 				row.href = href
 			end
+			local thread_id = tostring(n.threadId or "")
+			if thread_id ~= "" then
+				row.id = "notif:" .. thread_id
+				row.actions = { { id = "read", label = "标已读" } }
+			end
 			table.insert(rows, row)
 			shown = shown + 1
 		end
@@ -245,11 +250,11 @@ function M.build(snap: any): any
 		table.insert(rows, { label = "通知", text = "没有未读 PR / Issue 通知", tone = "muted" })
 	else
 		if #open_pr > 0 then
-			table.insert(rows, { heading = true, text = "未读 PR（" .. tostring(#open_pr) .. "）" })
+			table.insert(rows, { heading = true, text = "未读 PR（GitHub 通知 " .. tostring(#open_pr) .. "）" })
 			addNotificationRows(rows, open_pr, 3, "accent", false)
 		end
 		if #issue_notes > 0 then
-			table.insert(rows, { heading = true, text = "未读 Issue（" .. tostring(#issue_notes) .. "）" })
+			table.insert(rows, { heading = true, text = "未读 Issue（GitHub 通知 " .. tostring(#issue_notes) .. "）" })
 			addNotificationRows(rows, issue_notes, 3, "accent", false)
 		end
 		if completed > 0 then
@@ -280,6 +285,11 @@ function M.build(snap: any): any
 		updatedText = os.date("%H:%M:%S", updatedAt)
 	end
 	table.insert(rows, {
+		label = "已读",
+		text = "以 GitHub 通知为准；打开链接不自动已读，点行内「标已读」同步",
+		tone = "muted",
+	})
+	table.insert(rows, {
 		id = "refresh",
 		label = "刷新",
 		text = updatedText .. " · 每 60 秒自动刷新",
@@ -292,7 +302,7 @@ function M.build(snap: any): any
 	})
 
 	local titleParts = { "GitHub 动态" }
-	table.insert(titleParts, "未读 PR/Issue " .. tostring(active))
+	table.insert(titleParts, "通知未读 " .. tostring(active))
 	if completed > 0 then
 		table.insert(titleParts, "已完结 PR " .. tostring(completed))
 	end

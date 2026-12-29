@@ -151,15 +151,16 @@ local function notification_list(raw: any): { any }
 				end
 				local url = notification_url(n)
 				local number = number_from_url(subject.url)
-				table.insert(list, {
-					title = tostring(subject.title or "(无标题)"),
-					repo = repo,
-					number = number and tonumber(number) or nil,
-					url = url,
-					kind = kind,
-					reason = tostring(n.reason or ""),
-					updatedAt = parse_iso(n.updated_at),
-				})
+					table.insert(list, {
+						title = tostring(subject.title or "(无标题)"),
+						repo = repo,
+						number = number and tonumber(number) or nil,
+						url = url,
+						threadId = tostring(n.id or ""),
+						kind = kind,
+						reason = tostring(n.reason or ""),
+						updatedAt = parse_iso(n.updated_at),
+					})
 			end
 		end
 	end
@@ -255,6 +256,39 @@ local function search_items(raw: any): { any }
 		end
 	end
 	return list
+end
+
+local marking: { [string]: boolean } = {}
+local function mark_read(thread_id: string)
+	if thread_id == "" or marking[thread_id] then
+		return
+	end
+	marking[thread_id] = true
+	run_gh({ "api", "-X", "PATCH", "notifications/threads/" .. thread_id }, function(result)
+		marking[thread_id] = nil
+		if result.status ~= 0 then
+			if type(snap) == "table" then
+				snap.error = "标为已读失败: " .. error_detail(result)
+				snap.updatedAt = os.time()
+				tern.kv.set("snapshot", snap)
+				tern.chrome.refresh()
+			end
+			return
+		end
+		if type(snap) == "table" and type(snap.notifications) == "table" then
+			local kept: { any } = {}
+			for _, n in ipairs(snap.notifications) do
+				if tostring(n.threadId or "") ~= thread_id then
+					table.insert(kept, n)
+				end
+			end
+			snap.notifications = kept
+			snap.updatedAt = os.time()
+			tern.kv.set("snapshot", snap)
+			tern.chrome.refresh()
+		end
+		poll()
+	end)
 end
 
 local function schedule()
@@ -450,6 +484,11 @@ tern.on("widget_action", function(ev)
 	end
 	if tostring(ev.row or "") == "refresh" and tostring(ev.act or "") == "refresh" then
 		poll()
+		return true
+	end
+	local thread_id = string.match(tostring(ev.row or ""), "^notif:(.+)$")
+	if thread_id and tostring(ev.act or "") == "read" then
+		mark_read(thread_id)
 		return true
 	end
 	return nil
