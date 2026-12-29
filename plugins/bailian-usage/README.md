@@ -61,7 +61,7 @@ Cookie / 令牌过期后小组件会提示，重新授权或复制一次即可�
 
 ## 额度接口
 
-- 百炼：`bailian-cs.console.aliyun.com/data/api.json`（`BroadScopeAspnGateway` → `zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage`），先从控制台页面取 `SEC_TOKEN`，再以表单 POST 查询。
+- 百炼：`bailian-cs.console.aliyun.com/data/api.json`（`BroadScopeAspnGateway` → `zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage`），先从控制台页面取 `SEC_TOKEN`，再以表单 POST 查询；响应 `DataV2.data` 可能是 JSON 字符串，需逐层解码到含 `per*` 字段的对象。
 - 千问平台 Cookie：`platform-home.qianwenai.com/tool/user/info.json` 取 `data.secToken` → `cs-data.qianwenai.com/data/api.json` 表单查询。
 - 千问平台 CLI 令牌：`cli.qianwenai.com/data/v2/api.json` 的 `GenerateCLIAccessToken` → `cs-data.qianwenai.com/cli/api.json`（Bearer）；订阅详情查询 `…/personal/api/v2/subscription` 得套餐名。
 

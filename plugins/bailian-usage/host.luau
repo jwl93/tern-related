@@ -241,8 +241,20 @@ local function unwrap(data: any): any?
 			else
 				return nil
 			end
-		elseif type(node.DataV2) == "table" and type(node.DataV2.data) == "table" then
-			node = node.DataV2.data
+		elseif type(node.DataV2) == "table" and node.DataV2.data ~= nil then
+			local inner = node.DataV2.data
+			if type(inner) == "string" then
+				local ok, parsed = pcall(tern.json.decode, inner)
+				if ok and type(parsed) == "table" then
+					node = parsed
+				else
+					return nil
+				end
+			elseif type(inner) == "table" then
+				node = inner
+			else
+				return nil
+			end
 		elseif type(node.data) == "table" then
 			node = node.data
 		else
