@@ -51,6 +51,17 @@ Tern 插件 `quote-watch`：在 Tern 底部的小组件栏里一眼看自选股�
 - 选股交互在窗口半（`window.luau`）用 Tern 自带的 `cx:prompt` / `cx:pick` 浮层实现，不新开面板；搜索与自选读写共用 `watchlist.luau`
 - 成交额/分时柱最多 64 根（卡片图表区 272 pt 宽，柱宽 4 pt），避免溢出卡片
 
+## macOS 菜单栏配套应用
+
+`desktop/QuoteWatchMenuBar/` 是一个轻量 Swift 菜单栏应用，读取同一份 `watchlist.json` 与插件 kv 的 `primary`，在系统菜单栏显示置顶标的（红涨绿跌），下拉菜单显示全部自选、点击复制、刷新、在 Finder 显示自选文件与退出：
+
+```sh
+cd desktop/QuoteWatchMenuBar
+./build.sh --install   # 构建并安装到 ~/Applications/QuoteWatchMenuBar.app 后启动
+```
+
+无 Dock 图标（`LSUIElement`）；需要开机自启时在系统设置 › 通用 › 登录项中添加。
+
 ## 文件
 
 | 文件 | 说明 |

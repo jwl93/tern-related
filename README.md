@@ -62,6 +62,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `plugins/omp-preview/` | omp 聊天内容靠左对齐（Reader / Spine 皮肤不再居中）；用 Tern 内置浏览器在右侧打开网页预览时，自动把分屏比例调整为 60/40（左聊天、右网页） |
 | `plugins/remote-servers/` | 远端服务器管理：SSH 连接、健康检查、诊断、搜索、绑定终端的 omp AI 面板 |
 | `plugins/quote-watch/` | A股 / 港股 / 美股自选行情小组件：一眼看价格、涨跌幅、分时折线与成交额，支持在小组件里搜索选股 |
+| `desktop/QuoteWatchMenuBar/` | `quote-watch` 的 macOS 菜单栏 Swift 配套应用：读取同一份自选列表与置顶标的，在菜单栏显示主标的行情，下拉可看全部自选并复制；交易/竞价每 5 秒刷新、休市每 30 秒刷新 |
 | `plugins/wechat-bridge/` | 微信 ClawBot 桥接小组件：显示绑定关系、桥接进程状态、当前 Tern 面板与 omp 会话 |
 | `plugins/agent-panel/` | 左侧停靠栏顶部面板：按当前标签列出项目里的智能体，点击切换到对应窗格，启动新智能体、中断或关闭，双击标题或点 `✎` 可重命名智能体；底部握柄拖拽调整高度、左侧栏与聊天区的纵向边界握柄拖拽调整停靠列和聊天区宽度（双击恢复默认）；仅打开文件且标签无智能体时自动隐藏，Files 文件窗格移到窗口最右侧并可拖左缘握柄调整宽度（默认 240px，双击恢复），会话分屏夹在停靠栏与 Files 之间，互不遮挡 |
 | `themes/` | `tern-hud` 明暗主题，底部左侧紧凑小组件栏 |
