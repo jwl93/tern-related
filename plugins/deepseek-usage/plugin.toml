@@ -1,8 +1,8 @@
 schema = 1
 id = "deepseek-usage"
 name = "DeepSeek Usage"
-version = "0.1.3"
-description = "DeepSeek API balance, today's token usage, and peak/off-peak billing period, shown while a DeepSeek model is focused."
+version = "0.1.4"
+description = "DeepSeek API balance, today's token usage, and peak/off-peak billing period, shown while the DeepSeek provider is focused."
 icon = "provider:deepseek"
 host = "host.luau"
 window = "window.luau"

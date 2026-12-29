@@ -213,7 +213,7 @@ end
 
 tern.chrome.widget("balance", {
 	name = "DeepSeek 额度",
-	description = "使用 DeepSeek 模型时显示 API 余额、今日用量与计费时段",
+	description = "使用 DeepSeek provider 时显示 API 余额、今日用量与计费时段",
 	icon = "provider:deepseek",
 	styles = { "text" },
 	render = function()

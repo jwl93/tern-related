@@ -1,8 +1,10 @@
 # DeepSeek Usage
 
 Widget-bar plugin showing the DeepSeek API balance and today's estimated omp
-token usage. The widget appears only while the focused pane is an agent using a
-DeepSeek model.
+token usage. The widget appears only while the focused pane is an agent using
+the DeepSeek provider. A DeepSeek model served through another subscription
+provider (for example `minimax-code-cn/DeepSeek-Flash` from a MiniMax Token
+Plan) keeps its own provider, so it does not show this balance widget.
 
 ## Install
 
@@ -21,8 +23,10 @@ tern plugin install github.com/jwl93/tern-related/plugins/deepseek-usage
   next transition and pricing rule in the hover card. Peak is Monday–Friday
   09:00–12:00 and 14:00–18:00 Beijing time (excluding Chinese statutory
   holidays); all other times are off-peak, priced at half the peak rate.
-- Only visible when the focused agent's model contains `deepseek`; updates every
-  minute in the host half and immediately when the focused model changes.
+- Only visible when the focused agent's newest omp session provider contains
+  `deepseek` (falls back to the model name if the provider cannot be read);
+  updates every minute in the host half and immediately when the focused agent
+  or provider changes.
 - Warns in the widget tone when the balance is low, and reports balance or usage
   errors inline.
 
@@ -40,7 +44,8 @@ variables); `~/.zshrc` is only used on macOS/Linux.
 
 ## Requirements
 
-- Python 3 on `PATH` (override with `PYTHON_BIN`).
+- Python 3 on `PATH` (override with `PYTHON_BIN`); also used by `provider.py`
+  to read the focused omp session's newest provider.
 - A valid DeepSeek API key for the balance request; usage is a local estimate
   from omp session logs (DeepSeek exposes no usage API).
 - The peak/off-peak holiday calendar in `usage.py` covers Chinese statutory
@@ -53,6 +58,7 @@ variables); `~/.zshrc` is only used on macOS/Linux.
 | --- | --- |
 | `plugin.toml` | Manifest (id `deepseek-usage`) |
 | `host.luau` | Polls balance and local omp usage into plugin `kv` |
-| `window.luau` | Shows or hides the widget for the focused model |
+| `window.luau` | Shows or hides the widget for the focused provider/model |
+| `provider.py` | Reads the newest provider/model from the omp session JSONL |
 | `widget.luau`, `deepseek-usage.css` | Widget rendering and styles |
 | `usage.py` | Aggregates today's omp usage and computes the peak/off-peak billing period |
