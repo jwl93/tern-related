@@ -170,22 +170,55 @@ local function notification_list(raw: any): { any }
 	return list
 end
 
-local function augment_pr_states(notes: { any }, callback: ({ any }) -> ())
+local function apply_latest_comment(entry: any, connection: any)
+	if type(connection) ~= "table" or type(connection.nodes) ~= "table" then
+		return
+	end
+	local comment = connection.nodes[1]
+	if type(comment) ~= "table" then
+		return
+	end
+	local author = "未知用户"
+	if type(comment.author) == "table" and tostring(comment.author.login or "") ~= "" then
+		author = tostring(comment.author.login)
+	end
+	local body = trim((string.gsub(tostring(comment.body or ""), "%s+", " ")))
+	if body == "" then
+		return
+	end
+	entry.latestComment = {
+		author = author,
+		body = clip(body, 300),
+		createdAt = parse_iso(comment.createdAt),
+	}
+end
+
+local function augment_notes(notes: { any }, callback: ({ any }) -> ())
 	local parts: { string } = {}
 	local targets: { any } = {}
 	for _, n in ipairs(notes) do
-		if n.kind == "PullRequest" and n.number ~= nil and n.repo ~= "" then
+		if (n.kind == "PullRequest" or n.kind == "Issue") and n.number ~= nil and n.repo ~= "" then
 			local owner, name = string.match(tostring(n.repo), "^([^/]+)/(.+)$")
 			if owner ~= nil then
 				local idx = #targets + 1
 				table.insert(targets, n)
-				table.insert(parts, string.format(
-					'p%d: repository(owner: "%s", name: "%s") { pullRequest(number: %d) { state merged } }',
-					idx,
-					owner,
-					name,
-					n.number
-				))
+				if n.kind == "Issue" then
+					table.insert(parts, string.format(
+						'i%d: repository(owner: "%s", name: "%s") { issue(number: %d) { comments(last: 1) { nodes { author { login } body createdAt } } } }',
+						idx,
+						owner,
+						name,
+						n.number
+					))
+				else
+					table.insert(parts, string.format(
+						'p%d: repository(owner: "%s", name: "%s") { pullRequest(number: %d) { state merged comments(last: 1) { nodes { author { login } body createdAt } } } }',
+						idx,
+						owner,
+						name,
+						n.number
+					))
+				end
 			end
 		end
 	end
@@ -199,15 +232,92 @@ local function augment_pr_states(notes: { any }, callback: ({ any }) -> ())
 			local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
 			if okd and type(data) == "table" and type(data.data) == "table" then
 				for i, n in ipairs(targets) do
-					local p = data.data["p" .. tostring(i)]
-					if type(p) == "table" and type(p.pullRequest) == "table" then
-						n.state = tostring(p.pullRequest.state or "")
-						n.merged = p.pullRequest.merged == true
+					if n.kind == "Issue" then
+						local obj = data.data["i" .. tostring(i)]
+						if type(obj) == "table" and type(obj.issue) == "table" then
+							apply_latest_comment(n, obj.issue.comments)
+						end
+					else
+						local p = data.data["p" .. tostring(i)]
+						if type(p) == "table" and type(p.pullRequest) == "table" then
+							n.state = tostring(p.pullRequest.state or "")
+							n.merged = p.pullRequest.merged == true
+							apply_latest_comment(n, p.pullRequest.comments)
+						end
 					end
 				end
 			end
 		end
 		callback(notes)
+	end)
+end
+
+local function enrich_item_comments(items: { any }, callback: ({ any }) -> ())
+	local parts: { string } = {}
+	local targets: { any } = {}
+	local pr_count = 0
+	local issue_count = 0
+	for _, it in ipairs(items) do
+		local take = false
+		if it.kind == "pr" and pr_count < 2 then
+			pr_count = pr_count + 1
+			take = true
+		else
+			if it.kind == "issue" and issue_count < 2 then
+				issue_count = issue_count + 1
+				take = true
+			end
+		end
+		if take and it.number ~= nil and tostring(it.repo or "") ~= "" then
+			local owner, name = string.match(tostring(it.repo), "^([^/]+)/(.+)$")
+			if owner ~= nil then
+				local idx = #targets + 1
+				table.insert(targets, it)
+				local repo = string.format('repository(owner: "%s", name: "%s")', owner, name)
+				if it.kind == "pr" then
+					table.insert(parts, string.format(
+						'c%d: %s { pullRequest(number: %d) { comments(last: 1) { nodes { author { login } body createdAt } } } }',
+						idx,
+						repo,
+						it.number
+					))
+				else
+					table.insert(parts, string.format(
+						'c%d: %s { issue(number: %d) { comments(last: 1) { nodes { author { login } body createdAt } } } }',
+						idx,
+						repo,
+						it.number
+					))
+				end
+			end
+		end
+	end
+	if #targets == 0 then
+		callback(items)
+		return
+	end
+	local query = "query { " .. table.concat(parts, " ") .. " }"
+	run_gh({ "api", "graphql", "-f", "query=" .. query }, function(result)
+		if result.status == 0 then
+			local okd, data = pcall(tern.json.decode, tostring(result.stdout or ""))
+			if okd and type(data) == "table" and type(data.data) == "table" then
+				for i, it in ipairs(targets) do
+					local obj = data.data["c" .. tostring(i)]
+					if type(obj) == "table" then
+						if it.kind == "pr" then
+							if type(obj.pullRequest) == "table" then
+								apply_latest_comment(it, obj.pullRequest.comments)
+							end
+						else
+							if type(obj.issue) == "table" then
+								apply_latest_comment(it, obj.issue.comments)
+							end
+						end
+					end
+				end
+			end
+		end
+		callback(items)
 	end)
 end
 
@@ -387,21 +497,23 @@ poll = function()
 					end
 					items = trimmed
 				end
-				snap = {
-					count = count,
-					completedCount = completedCount,
-					notifications = notes,
-					items = items,
-					totalCount = tonumber(data.total_count) or #items,
-					login = user,
-					updatedAt = os.time(),
-					error = nil,
-				}
-			tern.kv.set("snapshot", snap)
-			tern.chrome.refresh()
-			finish()
-		end)
-	end
+				enrich_item_comments(items, function(enriched)
+					snap = {
+						count = count,
+						completedCount = completedCount,
+						notifications = notes,
+						items = enriched,
+						totalCount = tonumber(data.total_count) or #enriched,
+						login = user,
+						updatedAt = os.time(),
+						error = nil,
+					}
+					tern.kv.set("snapshot", snap)
+					tern.chrome.refresh()
+					finish()
+				end)
+			end)
+		end
 
 	run_gh({
 		"api",
@@ -421,7 +533,7 @@ poll = function()
 			local function with_user(user: string)
 				login = user
 				tern.kv.set("login", user)
-				augment_pr_states(notes, function(classified)
+				augment_notes(notes, function(classified)
 					fetch_search(user, classified)
 				end)
 			end

@@ -102,6 +102,32 @@ local function safeHref(url: any): string?
 	return nil
 end
 
+local function addCommentRow(rows: { any }, entry: any, url: any)
+	local comment = type(entry) == "table" and entry.latestComment or nil
+	if type(comment) ~= "table" then
+		return
+	end
+	local body = tostring(comment.body or "")
+	if body == "" then
+		return
+	end
+	local author = tostring(comment.author or "")
+	local label = "↳ 最新回复"
+	if author ~= "" then
+		label = "↳ " .. author
+	end
+	local row: any = {
+		label = clip(label, 48),
+		text = clip(body, 180),
+		tone = "muted",
+	}
+	local href = safeHref(url)
+	if href ~= nil then
+		row.href = href
+	end
+	table.insert(rows, row)
+end
+
 local function addNotificationRows(rows: { any }, notes: { any }, max: number, tone: string?, completed: boolean?)
 	local shown = 0
 	for _, n in ipairs(notes) do
@@ -139,6 +165,7 @@ local function addNotificationRows(rows: { any }, notes: { any }, max: number, t
 				row.actions = { { id = "read", label = "标已读" } }
 			end
 			table.insert(rows, row)
+			addCommentRow(rows, n, n.url)
 			shown = shown + 1
 		end
 	end
@@ -180,6 +207,7 @@ local function addItemRows(rows: { any }, items: { any }, max: number)
 				row.href = href
 			end
 			table.insert(rows, row)
+			addCommentRow(rows, it, it.url)
 			shown = shown + 1
 		end
 	end
