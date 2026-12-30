@@ -7,6 +7,7 @@ local catalog = require("./catalog")
 local M = {}
 
 local CATALOG_URLS = {
+	"https://jwl93.github.io/skills/catalog.json",
 	"https://cdn.jsdelivr.net/gh/jwl93/skills@main/catalog.json",
 	"https://raw.githubusercontent.com/jwl93/skills/main/catalog.json",
 }

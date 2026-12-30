@@ -1,6 +1,6 @@
 # 技能市场（skill-market）
 
-从自维护的 GitHub 技能库 [`jwl93/skills`](https://github.com/jwl93/skills) 浏览、搜索、安装、更新和卸载 agent 技能。目录默认收录飞书官方 [`larksuite/cli`](https://github.com/larksuite/cli) 的 25 个技能，不再依赖第三方 SkillHub。
+从自维护的 GitHub 技能库 [`jwl93/skills`](https://github.com/jwl93/skills) 浏览、搜索、安装、更新和卸载 agent 技能。目录目前收录飞书官方 [`larksuite/cli`](https://github.com/larksuite/cli) 的 25 个技能和 5 个 Blender 3D 建模技能，不再依赖第三方 SkillHub。
 
 ## 功能
 
@@ -14,9 +14,9 @@
 
 ## 目录与安装源
 
-- `catalog.json`：`https://cdn.jsdelivr.net/gh/jwl93/skills@main/catalog.json`，失败回退到 `https://raw.githubusercontent.com/jwl93/skills/main/catalog.json`。
-- 技能安装包：`dist/<id>.zip`，安装时依次尝试 `cdn.jsdelivr.net` 和 `raw.githubusercontent.com` 镜像，校验压缩包路径后解压到 `~/.agents/skills/<id>/`。
-- 目录 schema 2 说明见 [`jwl93/skills` README](https://github.com/jwl93/skills#readme)。插件读取的关键字段：`schema`、`name`、`repo`、`categories`、`sources`、`distribution.urls`，以及每个技能的 `id`、`name`、`summary`、`description`、`category`、`tags`、`icon`、`source`、`official`、`featured`、`version`、`dependsOn`、`requires.bins`。
+- `catalog.json`：`https://jwl93.github.io/skills/catalog.json`，失败时依次回退到 `https://cdn.jsdelivr.net/gh/jwl93/skills@main/catalog.json` 和 `https://raw.githubusercontent.com/jwl93/skills/main/catalog.json`。GitHub Pages 能及时反映新提交，jsDelivr 的 `@main` 缓存可能滞后。
+- 技能安装包：`dist/<id>.zip`，安装时依次尝试 GitHub Pages、`cdn.jsdelivr.net` 和 `raw.githubusercontent.com` 镜像，校验压缩包路径后解压到 `~/.agents/skills/<id>/`。
+- 目录 schema 2 说明见 [`jwl93/skills` README](https://github.com/jwl93/skills#readme)。插件读取的关键字段：`schema`、`name`、`repo`、`categories`、`sources`、`distribution.urls`，以及每个技能的 `id`、`name`、`summary`、`category`、`tags`、`icon`、`source`、`official`、`featured`、`version`、`dependsOn`、`requires.bins`。
 
 ## 操作
 

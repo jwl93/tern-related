@@ -228,10 +228,10 @@ local function finish_operation(state, ev)
 		if busy.action ~= "remove" and (tonumber(busy.packageCount) or 1) > 1 then
 			suffix = "（含依赖）"
 		end
-		state.message = { tone = "success", text = verb .. " " .. name .. suffix }
+		state.message = { tone = "success", text = verb .. " " .. name .. suffix, entryKey = busy.entryKey }
 	else
 		local reason = if ev.timed_out then "超时" else "退出码 " .. tostring(ev.status)
-		state.message = { tone = "error", text = name .. " 操作失败（" .. reason .. "）" }
+		state.message = { tone = "error", text = name .. " 操作失败（" .. reason .. "）", entryKey = busy.entryKey }
 		state.show_log = true
 	end
 
@@ -278,7 +278,7 @@ local function start_operation(state, cx, action, packages, label, entryKey, ent
 		return
 	end
 	if tern.runtime.os == "ios" then
-		state.message = { tone = "error", text = "iOS 上无法运行技能安装脚本" }
+		state.message = { tone = "error", text = "iOS 上无法运行技能安装脚本", entryKey = entryKey }
 		return
 	end
 	local child, err = store.start_operation(
@@ -292,7 +292,7 @@ local function start_operation(state, cx, action, packages, label, entryKey, ent
 		end
 	)
 	if not child then
-		state.message = { tone = "error", text = "无法启动技能操作：" .. tostring(err) }
+		state.message = { tone = "error", text = "无法启动技能操作：" .. tostring(err), entryKey = entryKey }
 		return
 	end
 	state.busy = {
@@ -346,12 +346,12 @@ local function open_target(cx, entry, inst)
 	end
 end
 
-local function request_remove(state, inst)
+local function request_remove(state, inst, entry_key)
 	if not inst then
 		return false
 	end
 	if inst.id == SELF_ID then
-		state.message = { tone = "warning", text = "不能卸载正在运行的技能市场" }
+		state.message = { tone = "warning", text = "不能卸载正在运行的技能市场", entryKey = entry_key }
 		return true
 	end
 	state.pendingRemoval = inst.id
@@ -404,7 +404,7 @@ local function install_selected(state, cx): boolean
 		return false
 	end
 	if type(entry.installUrls) ~= "table" or #entry.installUrls == 0 then
-		state.message = { tone = "error", text = "该技能没有可用的安装包" }
+		state.message = { tone = "error", text = "该技能没有可用的安装包", entryKey = entry.key }
 		return true
 	end
 	local inst = store.installed_for(entry)
@@ -412,7 +412,7 @@ local function install_selected(state, cx): boolean
 	local packages: { any } = {}
 	for _, e in ipairs(plan) do
 		if type(e.installUrls) ~= "table" or #e.installUrls == 0 then
-			state.message = { tone = "error", text = e.name .. " 没有可用的安装包" }
+			state.message = { tone = "error", text = e.name .. " 没有可用的安装包", entryKey = e.key }
 			return true
 		end
 		table.insert(packages, {
@@ -575,7 +575,7 @@ local function detail_view(state, entry, inst, cx)
 			style = "dots",
 			label = { ui.span(state.busy.label or "操作中…", "muted") },
 		}))
-	elseif state.message then
+	elseif state.message and state.message.entryKey == entry.key then
 		local tone = if state.message.tone == "error" then "error"
 			elseif state.message.tone == "success" then "success"
 			elseif state.message.tone == "warning" then "warning"
@@ -678,7 +678,7 @@ local function detail_view(state, entry, inst, cx)
 		}, actions))
 	end
 
-	if state.log and state.log ~= "" and (state.show_log or (state.message and state.message.tone == "error")) then
+	if state.log and state.log ~= "" and (state.show_log or (state.message and state.message.tone == "error" and state.message.entryKey == entry.key)) then
 		table.insert(body, ui.code(catalog.tail(catalog.clean_log(state.log), 2400)))
 	end
 
@@ -698,7 +698,7 @@ end
 
 local function empty_error_view(state, cx)
 	local err = store.catalog_error() or "未知错误"
-	if state.message and state.message.tone == "error" then
+	if state.message and state.message.tone == "error" and state.message.entryKey == nil then
 		err = state.message.text .. "（" .. err .. "）"
 	end
 	return ui.node("empty", {
@@ -1218,7 +1218,7 @@ tern.block.define("market", {
 		elseif k == "d" or k == "x" then
 			local selected = select_default(state, current_entries(state))
 			if selected then
-				return request_remove(state, store.installed_for(selected))
+				return request_remove(state, store.installed_for(selected), selected.key)
 			end
 			return false
 		elseif k == "l" then
@@ -1335,7 +1335,7 @@ tern.block.define("market", {
 		elseif act == "install" or act == "update" then
 			install_selected(state, cx)
 		elseif act == "remove" then
-			request_remove(state, inst)
+			request_remove(state, inst, if selected then selected.key else nil)
 		elseif act == "confirm-remove" then
 			start_remove(state, cx, selected, inst)
 		elseif act == "cancel" then
