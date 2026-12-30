@@ -4,7 +4,7 @@
 local M = {}
 
 M.MAX = 24
-M.DEFAULT_JSON = '["hk02513"]\n'
+M.DEFAULT_JSON = '["hk00700"]\n'
 
 local function trim(s: string): string
 	return (string.gsub(s, "^%s+", ""):gsub("%s+$", ""))
@@ -39,8 +39,8 @@ function M.market_tag(id: string): string
 	return ""
 end
 
--- Accepts "hk02513", "sh600519", "sz000001", "usNVDA", bare codes
--- ("02513", "600519", "000001") and bare US tickers ("NVDA").
+-- Accepts "sh600519", "sz000001", "hk00700", "usNVDA", bare codes
+-- ("600519", "000001", "00700") and bare US tickers ("NVDA").
 function M.normalize_symbol(raw: any): string?
 	local s = trim(tostring(raw or ""))
 	if s == "" then
@@ -86,7 +86,7 @@ function M.read(): { string }?
 	local path = M.path()
 	if not tern.fs.exists(path) then
 		pcall(tern.fs.write, path, M.DEFAULT_JSON)
-		return { "hk02513" }
+		return { "hk00700" }
 	end
 	local ok, text = pcall(tern.fs.read, path, 256 * 1024)
 	if not ok or type(text) ~= "string" then

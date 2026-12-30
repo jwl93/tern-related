@@ -8,7 +8,7 @@
 tern plugin install github.com/jwl93/tern-related/plugins/github-activity
 ```
 
-然后在 Tern 的 widget bar 编辑器里启用 **GitHub 动态**（或配置 `github-activity/feed@text`）。首次使用前确认 `gh auth login` 已登录（当前账号 `jwl93` 也可通过 `GH_TOKEN` / `GITHUB_TOKEN` 或 gh 自身的认证提供）。
+然后在 Tern 的 widget bar 编辑器里启用 **GitHub 动态**（或配置 `github-activity/feed@text`）。首次使用前确认 `gh auth login` 已登录（也可通过 `GH_TOKEN` / `GITHUB_TOKEN` 或 gh 自身的认证提供）。
 
 - 小组件栏显示 `GitHub N`，其中 N 是仍未完结的未读 PR / Issue 数量；已合并或已关闭的 PR 不计入 N。
 - 悬停卡片按类型和状态分开：

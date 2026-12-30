@@ -155,7 +155,7 @@ end
 
 local function add_symbol_flow(cx: any)
 	cx:prompt({
-		placeholder = "股票名称或代码，如 智谱、600519、NVDA",
+		placeholder = "股票名称或代码，如 600519、00700、NVDA",
 		icon = "chart",
 		action = "搜索",
 	}):next(function(query, _err, cx2)
