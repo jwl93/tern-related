@@ -136,6 +136,13 @@ function M.build(snap: any): any
 		heading = true,
 		text = string.format("会话订阅 · %d/%d 个会话已绑定", bound_sessions, total_sessions),
 	})
+	table.insert(rows, {
+		id = "open",
+		label = "配置页面",
+		text = "打开所有 omp 绑定能力的配置页（GitHub / SSH / 微信）",
+		tone = "accent",
+		actions = { { id = "open", label = "打开配置" } },
+	})
 
 	if total_sessions == 0 then
 		table.insert(rows, { label = "omp 会话", text = "当前没有打开的 omp 会话", tone = "muted" })
@@ -227,7 +234,13 @@ function M.build(snap: any): any
 	if active > 0 then
 		tone = "accent"
 	end
-	return { text = bar_text, tone = tone, value = active, card = rows }
+	return {
+		text = bar_text,
+		tone = tone,
+		value = active,
+		command = "plugin.omp-bindings.open",
+		card = rows,
+	}
 end
 
 return M

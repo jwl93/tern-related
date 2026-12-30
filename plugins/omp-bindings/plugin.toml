@@ -1,7 +1,14 @@
 schema = 1
 id = "omp-bindings"
 name = "OMP 会话订阅"
-version = "0.1.0"
-description = "集中查看与管理每个 omp 会话的订阅关系：GitHub 新通知自动解读、SSH 终端配对、微信 ClawBot 桥接；可聚焦会话/终端、绑定或解绑 GitHub 自动解读。"
+version = "0.2.0"
+description = "集中查看与管理每个 omp 会话的订阅关系：GitHub 新通知自动解读、SSH 终端配对、微信 ClawBot 桥接；点击底栏组件或命令可展开完整配置页面，统一管理所有绑定能力。"
 icon = "link"
+host = "host.luau"
 window = "window.luau"
+
+[[blocks]]
+id = "bindings"
+title = "OMP 会话绑定配置"
+icon = "link"
+palette = false
