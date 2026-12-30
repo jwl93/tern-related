@@ -59,6 +59,10 @@
       "style": "text"
     },
     {
+      "id": "omp-bindings/bindings",
+      "style": "text"
+    },
+    {
       "id": "marketplace/market",
       "style": "text"
     },
