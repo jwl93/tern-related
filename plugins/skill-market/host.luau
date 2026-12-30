@@ -1,20 +1,21 @@
 --!nonstrict
--- The skill marketplace block: search SkillHub, inspect skills, and
--- install/update/remove them under ~/.agents/skills.
+-- The skill library block: browse the curated catalog from jwl93/skills,
+-- inspect skills, and install/update/remove them under ~/.agents/skills.
 
 local catalog = require("./catalog")
 local store = require("./store")
 local ui = tern.ui
 
-local PAGE_URL = "https://skillhub.cn"
+local PAGE_URL = "https://github.com/jwl93/skills"
 local SELF_ID = tern.plugin.id
 local OP_TIMEOUT_MS = 180000
 local LIST_ID = "main.content.results-pane.results"
 local LIST_PREFIX = LIST_ID .. "."
 local QUERY_ID = "main.query"
-local FILTER_ORDER = { "all", "installed", "verified", "community" }
-local CATEGORY_ALL = "全部"
-local SOURCE_ALL = "全部"
+local NAV_ID = "main.toolbar.categories"
+local TABS_ID = "main.toolbar.filters"
+local FILTER_ORDER = { "all", "installed", "official", "featured" }
+local CATEGORY_ALL = "all"
 
 local blocks: { [number]: any } = {}
 local children: { [number]: any } = {}
@@ -57,405 +58,48 @@ local function set_key(node, key)
 	return node
 end
 
-local function status_label(inst): string
-	local s = tostring(inst.status or "")
-	if s == "ready" then
-		return "就绪"
-	elseif s == "disabled" then
-		return "已禁用"
-	elseif string.find(s, "failed", 1, true) then
-		return "加载失败"
+local function entry_by_id(id: string): any
+	for _, e in ipairs(store.entries()) do
+		if e.id == id then
+			return e
+		end
 	end
-	return if s ~= "" then s else "已安装"
-end
-
-local function category_value(state): string
-	local v = state.category
-	if type(v) ~= "string" or v == "" or v == "all" then
-		return CATEGORY_ALL
-	end
-	return v
-end
-
-local function source_value(state): string
-	local v = state.source
-	if type(v) ~= "string" or v == "" or v == "all" then
-		return SOURCE_ALL
-	end
-	return v
+	return nil
 end
 
 local function category_matches(entry, value: string): boolean
 	if value == CATEGORY_ALL then
 		return true
 	end
-	local cat = entry.category or ""
-	if string.sub(value, 1, 4) == "top:" then
-		return catalog.top_category(cat) == string.sub(value, 5)
-	elseif string.sub(value, 1, 4) == "cat:" then
-		return cat == string.sub(value, 5)
-	end
-	return true
+	return entry.categoryId == value
 end
 
-local function source_matches(entry, value: string): boolean
-	if value == SOURCE_ALL then
-		return true
-	end
-	return entry.sourceKey == value
-end
-
-local function type_matches(entry, filter: string, inst: any): boolean
+local function filter_matches(entry, inst, filter: string): boolean
 	if filter == "installed" then
 		return inst ~= nil
-	elseif filter == "verified" then
-		return entry.verified == true
-	elseif filter == "community" then
-		return entry.sourceKey == "src:community"
+	elseif filter == "official" then
+		return entry.official == true
+	elseif filter == "featured" then
+		return entry.featured == true
 	end
 	return true
-end
-
--- Entries matching every filter except `ignore` ("category" or "source"),
--- used to compute facet counts for the filter menus.
-local function pool_entries(state, ignore: string?): { any }
-	local tokens = catalog.tokens(state.query)
-	local filter = state.filter or "all"
-	local category = category_value(state)
-	local source = source_value(state)
-	local out: { any } = {}
-	local function keep(entry, inst)
-		if not type_matches(entry, filter, inst) then
-			return false
-		end
-		if ignore ~= "category" and not category_matches(entry, category) then
-			return false
-		end
-		if ignore ~= "source" and not source_matches(entry, source) then
-			return false
-		end
-		return catalog.matches(entry, tokens, inst)
-	end
-	for _, e in ipairs(store.catalog_entries()) do
-		local inst = store.installed_for(e)
-		if keep(e, inst) then
-			table.insert(out, e)
-		end
-	end
-	if filter == "installed" then
-		for _, orphan in ipairs(store.orphan_entries()) do
-			if keep(orphan, orphan.orphan) then
-				table.insert(out, orphan)
-			end
-		end
-	end
-	return out
-end
-
--- All entries that can contribute filter labels, kept stable across type
--- switches so a selected value always has a readable label.
-local function option_entries(_state): { any }
-	local out: { any } = {}
-	for _, e in ipairs(store.catalog_entries()) do
-		table.insert(out, e)
-	end
-	for _, orphan in ipairs(store.orphan_entries()) do
-		table.insert(out, orphan)
-	end
-	return out
-end
-
-local function split_category(cat: string?): (string, string?)
-	local top, rest = string.match(cat or "", "^([^·]+)·%s*(.*)$")
-	if top then
-		return catalog.trim(top), catalog.trim(rest)
-	end
-	return catalog.top_category(cat), nil
-end
-
-local function build_category_options(state): { any }
-	local pool = pool_entries(state, "category")
-	local counts: { [string]: number } = {}
-	local top_counts: { [string]: number } = {}
-	for _, e in ipairs(pool) do
-		local cat = e.category or "未分类"
-		counts[cat] = (counts[cat] or 0) + 1
-		local top = catalog.top_category(cat)
-		top_counts[top] = (top_counts[top] or 0) + 1
-	end
-	local groups: { [string]: any } = {}
-	local order: { string } = {}
-	for _, e in ipairs(option_entries(state)) do
-		local cat = e.category or "未分类"
-		local top, sub = split_category(cat)
-		local grp = groups[top]
-		if not grp then
-			grp = { subs = {}, seen = {} }
-			groups[top] = grp
-			table.insert(order, top)
-		end
-		if sub and sub ~= "" and not grp.seen[cat] then
-			grp.seen[cat] = true
-			table.insert(grp.subs, cat)
-		end
-	end
-	table.sort(order, function(a, b)
-		local ca, cb = top_counts[a] or 0, top_counts[b] or 0
-		if ca ~= cb then
-			return ca > cb
-		end
-		return string.lower(a) < string.lower(b)
-	end)
-	local options: { any } = {
-		{ value = CATEGORY_ALL, label = "全部", detail = tostring(#pool) },
-	}
-	for _, top in ipairs(order) do
-		local grp = groups[top]
-		table.sort(grp.subs, function(a, b)
-			local ca, cb = counts[a] or 0, counts[b] or 0
-			if ca ~= cb then
-				return ca > cb
-			end
-			return string.lower(a) < string.lower(b)
-		end)
-		table.insert(options, {
-			value = "top:" .. top,
-			label = "全部 " .. top,
-			detail = tostring(top_counts[top] or 0),
-			group = top,
-		})
-		for _, cat in ipairs(grp.subs) do
-			table.insert(options, {
-				value = "cat:" .. cat,
-				label = cat,
-				detail = tostring(counts[cat] or 0),
-				group = top,
-			})
-		end
-	end
-	return options
-end
-
-local function build_source_options(state): { any }
-	local pool = pool_entries(state, "source")
-	local counts: { [string]: number } = {}
-	for _, e in ipairs(pool) do
-		local key = e.sourceKey or "local"
-		counts[key] = (counts[key] or 0) + 1
-	end
-	local labels: { [string]: string } = {}
-	local keys: { string } = {}
-	for _, e in ipairs(option_entries(state)) do
-		local key = e.sourceKey or "local"
-		if labels[key] == nil then
-			labels[key] = e.source or "本地"
-			table.insert(keys, key)
-		end
-	end
-	table.sort(keys, function(a, b)
-		local ca, cb = counts[a] or 0, counts[b] or 0
-		if ca ~= cb then
-			return ca > cb
-		end
-		return string.lower(labels[a]) < string.lower(labels[b])
-	end)
-	local options: { any } = {
-		{ value = SOURCE_ALL, label = "全部", detail = tostring(#pool) },
-	}
-	for _, key in ipairs(keys) do
-		table.insert(options, {
-			value = key,
-			label = labels[key],
-			detail = tostring(counts[key] or 0),
-		})
-	end
-	return options
-end
-
-local function select_options(state, kind: string): { any }
-	if kind == "category" then
-		return build_category_options(state)
-	end
-	return build_source_options(state)
-end
-
-local function filter_select_options(options: { any }, query: string): { any }
-	local tokens = catalog.tokens(query)
-	if #tokens == 0 then
-		return options
-	end
-	local out: { any } = {}
-	for _, opt in ipairs(options) do
-		local hay = string.lower(
-			tostring(opt.label or "") .. " " .. tostring(opt.group or "") .. " " .. tostring(opt.value or "")
-		)
-		local ok = true
-		for _, tok in ipairs(tokens) do
-			if string.find(hay, tok, 1, true) == nil then
-				ok = false
-				break
-			end
-		end
-		if ok then
-			table.insert(out, opt)
-		end
-	end
-	return out
-end
-
-local function shown_select(state, kind: string)
-	local all = select_options(state, kind)
-	local shown = if state.selectOpen == kind
-		then filter_select_options(all, state.selectQuery or "")
-		else all
-	local active: string? = nil
-	if state.selectOpen == kind then
-		active = state.selectActive
-		local found = false
-		for _, opt in ipairs(shown) do
-			if opt.value == active then
-				found = true
-				break
-			end
-		end
-		if not found then
-			active = if shown[1] then shown[1].value else nil
-		end
-	end
-	return all, shown, active
-end
-
-local function set_filter_value(state, kind: string, value: any)
-	local v = if type(value) == "string" and value ~= "" then value else CATEGORY_ALL
-	if kind == "category" then
-		state.category = v
-	elseif kind == "source" then
-		state.source = v
-	end
-	state.selectOpen = nil
-	state.selectQuery = ""
-	state.selectActive = ""
-	state.pendingRemoval = nil
-end
-
-local function reset_select_active(state, kind: string)
-	local all = select_options(state, kind)
-	local shown = filter_select_options(all, state.selectQuery or "")
-	state.selectActive = if shown[1] then shown[1].value else ""
-end
-
-local function select_move(state, kind: string, delta: number)
-	local _, shown, active = shown_select(state, kind)
-	if #shown == 0 then
-		return
-	end
-	local idx = 0
-	for i, opt in ipairs(shown) do
-		if opt.value == active then
-			idx = i
-			break
-		end
-	end
-	if idx == 0 then
-		idx = if delta > 0 then 1 else #shown
-	else
-		idx = math.clamp(idx + delta, 1, #shown)
-	end
-	state.selectActive = shown[idx].value
-end
-
-local function select_commit(state, kind: string): boolean
-	local _, shown, active = shown_select(state, kind)
-	local value = active
-	if value == nil and shown[1] then
-		value = shown[1].value
-	end
-	if value ~= nil then
-		set_filter_value(state, kind, value)
-		return true
-	end
-	return false
-end
-
-local function select_option_label(options: { any }, value: string): string?
-	for _, opt in ipairs(options) do
-		if opt.value == value then
-			return opt.label
-		end
-	end
-	return nil
-end
-
--- Counts on the type tabs, facet-counted against the active search,
--- category and source filters but ignoring the current type tab.
-local function query_tokens(state): { string }
-	if state.query ~= "" and store.catalog_query() == state.query then
-		return {}
-	end
-	return catalog.tokens(state.query)
-end
-
-local function tab_counts(state)
-	local tokens = query_tokens(state)
-	local category = category_value(state)
-	local source = source_value(state)
-	local counts = { all = 0, installed = 0, verified = 0, community = 0 }
-	local function matches(entry, inst)
-		return category_matches(entry, category)
-			and source_matches(entry, source)
-			and catalog.matches(entry, tokens, inst)
-	end
-	for _, e in ipairs(store.catalog_entries()) do
-		local inst = store.installed_for(e)
-		if matches(e, inst) then
-			counts.all += 1
-			if e.verified == true then
-				counts.verified += 1
-			end
-			if e.sourceKey == "src:community" then
-				counts.community += 1
-			end
-			if inst then
-				counts.installed += 1
-			end
-		end
-	end
-	for _, orphan in ipairs(store.orphan_entries()) do
-		if matches(orphan, orphan.orphan) then
-			counts.installed += 1
-		end
-	end
-	return counts
-end
-
-local function has_active_filters(state): boolean
-	return state.query ~= ""
-		or (state.filter or "all") ~= "all"
-		or category_value(state) ~= CATEGORY_ALL
-		or source_value(state) ~= SOURCE_ALL
 end
 
 local function current_entries(state)
-	local tokens = query_tokens(state)
+	local tokens = catalog.tokens(state.query)
 	local filter = state.filter or "all"
-	local category = category_value(state)
-	local source = source_value(state)
+	local category = state.category or CATEGORY_ALL
 	local vis: { any } = {}
-	local function keep(entry, inst)
-		return type_matches(entry, filter, inst)
-			and category_matches(entry, category)
-			and source_matches(entry, source)
-			and catalog.matches(entry, tokens, inst)
-	end
-	for _, e in ipairs(store.catalog_entries()) do
+	for _, e in ipairs(store.entries()) do
 		local inst = store.installed_for(e)
-		if keep(e, inst) then
+		if category_matches(e, category) and filter_matches(e, inst, filter) and catalog.matches(e, tokens, inst) then
 			table.insert(vis, e)
 		end
 	end
 	if filter == "installed" then
 		for _, orphan in ipairs(store.orphan_entries()) do
-			if keep(orphan, orphan.orphan) then
+			local inst = orphan.orphan
+			if (category == CATEGORY_ALL or category == "local") and catalog.matches(orphan, tokens, inst) then
 				table.insert(vis, orphan)
 			end
 		end
@@ -463,17 +107,67 @@ local function current_entries(state)
 	return vis
 end
 
+local function tab_counts(state)
+	local tokens = catalog.tokens(state.query)
+	local category = state.category or CATEGORY_ALL
+	local counts = { all = 0, installed = 0, official = 0, featured = 0 }
+	for _, e in ipairs(store.entries()) do
+		local inst = store.installed_for(e)
+		if category_matches(e, category) and catalog.matches(e, tokens, inst) then
+			counts.all += 1
+			if inst then
+				counts.installed += 1
+			end
+			if e.official then
+				counts.official += 1
+			end
+			if e.featured then
+				counts.featured += 1
+			end
+		end
+	end
+	if category == CATEGORY_ALL then
+		for _, orphan in ipairs(store.orphan_entries()) do
+			if catalog.matches(orphan, tokens, orphan.orphan) then
+				counts.installed += 1
+			end
+		end
+	end
+	return counts
+end
+
+local function category_counts(state)
+	local tokens = catalog.tokens(state.query)
+	local filter = state.filter or "all"
+	local out: { [string]: number } = { [CATEGORY_ALL] = 0 }
+	for _, e in ipairs(store.entries()) do
+		local inst = store.installed_for(e)
+		if filter_matches(e, inst, filter) and catalog.matches(e, tokens, inst) then
+			out[CATEGORY_ALL] += 1
+			local cid = e.categoryId or "other"
+			out[cid] = (out[cid] or 0) + 1
+		end
+	end
+	return out
+end
+
+local function has_active_filters(state): boolean
+	return state.query ~= ""
+		or (state.filter or "all") ~= "all"
+		or (state.category or CATEGORY_ALL) ~= CATEGORY_ALL
+end
+
 local function select_default(state, vis): any
 	for _, e in ipairs(vis) do
-		if e.id == state.selectedId then
+		if e.key == state.selectedKey then
 			return e
 		end
 	end
 	if vis[1] then
-		state.selectedId = vis[1].id
+		state.selectedKey = vis[1].key
 		return vis[1]
 	end
-	state.selectedId = nil
+	state.selectedKey = nil
 	return nil
 end
 
@@ -484,13 +178,13 @@ local function move_selection(state, delta: number)
 	end
 	local idx = 1
 	for i, e in ipairs(vis) do
-		if e.id == state.selectedId then
+		if e.key == state.selectedKey then
 			idx = i
 			break
 		end
 	end
 	idx = math.clamp(idx + delta, 1, #vis)
-	state.selectedId = vis[idx].id
+	state.selectedKey = vis[idx].key
 	state.pendingRemoval = nil
 	return true
 end
@@ -522,18 +216,22 @@ local function finish_operation(state, ev)
 	state.log = catalog.tail(catalog.clean_log(streamed), 8000)
 
 	local ok = ev.status == 0 and not ev.timed_out
-	local label = busy.label or busy.target or "操作"
+	local name = busy.entryName or busy.label or "技能"
 	if ok then
 		local verb = "已安装"
 		if busy.action == "update" then
 			verb = "已更新"
-		elseif busy.action == "remove" or busy.action == "unlink" then
+		elseif busy.action == "remove" then
 			verb = "已卸载"
 		end
-		state.message = { tone = "success", text = verb .. " " .. label }
+		local suffix = ""
+		if busy.action ~= "remove" and (tonumber(busy.packageCount) or 1) > 1 then
+			suffix = "（含依赖）"
+		end
+		state.message = { tone = "success", text = verb .. " " .. name .. suffix }
 	else
 		local reason = if ev.timed_out then "超时" else "退出码 " .. tostring(ev.status)
-		state.message = { tone = "error", text = label .. "失败（" .. reason .. "）" }
+		state.message = { tone = "error", text = name .. " 操作失败（" .. reason .. "）" }
 		state.show_log = true
 	end
 
@@ -574,7 +272,7 @@ local function on_line(state, line)
 	end
 end
 
-local function start_operation(state, cx, action: string, target: string, label: string, entryId: string?, pluginId: string?)
+local function start_operation(state, cx, action, packages, label, entryKey, entryName, packageCount)
 	state.cx = cx
 	if state.busy then
 		return
@@ -585,14 +283,13 @@ local function start_operation(state, cx, action: string, target: string, label:
 	end
 	local child, err = store.start_operation(
 		action,
-		target,
+		packages,
 		function(line)
 			on_line(state, line)
 		end,
 		function(ev)
 			finish_operation(state, ev)
-		end,
-		pluginId
+		end
 	)
 	if not child then
 		state.message = { tone = "error", text = "无法启动技能操作：" .. tostring(err) }
@@ -600,11 +297,12 @@ local function start_operation(state, cx, action: string, target: string, label:
 	end
 	state.busy = {
 		action = action,
-		target = target,
 		label = label,
 		pid = child.pid,
 		startedAt = os.time(),
-		entryId = entryId,
+		entryKey = entryKey,
+		entryName = entryName,
+		packageCount = packageCount or 1,
 	}
 	state.message = nil
 	state.log = ""
@@ -634,16 +332,12 @@ end
 
 local function open_target(cx, entry, inst)
 	local target = nil
-	if entry and entry.url and entry.url ~= "" then
-		target = entry.url
-	elseif inst then
-		if inst.dir then
-			target = inst.dir
-		elseif inst.origin and inst.origin.url then
-			target = inst.origin.url
-		else
-			target = store.skills_dir() .. "/" .. inst.id
-		end
+	if entry and entry.homepage and entry.homepage ~= "" then
+		target = entry.homepage
+	elseif inst and inst.dir then
+		target = inst.dir
+	elseif entry and entry.sourceUrl and entry.sourceUrl ~= "" then
+		target = entry.sourceUrl
 	end
 	if target then
 		pcall(function()
@@ -668,9 +362,37 @@ local function start_remove(state, cx, entry, inst)
 	if not inst or inst.id == SELF_ID or state.busy then
 		return
 	end
-	local action = if inst.linked then "unlink" else "remove"
-	local label = inst.name or inst.id
-	start_operation(state, cx, action, inst.id, label, entry.id)
+	local name = inst.name or inst.id
+	start_operation(
+		state,
+		cx,
+		"remove",
+		{ { id = inst.id, name = name } },
+		"卸载 " .. name,
+		if entry then entry.key else nil,
+		name,
+		1
+	)
+end
+
+local function install_plan(entry: any): { any }
+	local out: { any } = {}
+	local seen: { [string]: boolean } = {}
+	local function visit(e: any)
+		if type(e) ~= "table" or seen[e.id] then
+			return
+		end
+		seen[e.id] = true
+		for _, dep_id in ipairs(e.dependsOn or {}) do
+			local dep = entry_by_id(dep_id)
+			if dep and store.installed_for(dep) == nil then
+				visit(dep)
+			end
+		end
+		table.insert(out, e)
+	end
+	visit(entry)
+	return out
 end
 
 local function install_selected(state, cx): boolean
@@ -678,15 +400,39 @@ local function install_selected(state, cx): boolean
 		return false
 	end
 	local entry = select_default(state, current_entries(state))
-	if not entry then
+	if not entry or entry.orphan ~= nil then
 		return false
 	end
+	if type(entry.installUrls) ~= "table" or #entry.installUrls == 0 then
+		state.message = { tone = "error", text = "该技能没有可用的安装包" }
+		return true
+	end
 	local inst = store.installed_for(entry)
-	if entry.kind ~= "skill" or not entry.installSrc then
+	local plan = install_plan(entry)
+	local packages: { any } = {}
+	for _, e in ipairs(plan) do
+		if type(e.installUrls) ~= "table" or #e.installUrls == 0 then
+			state.message = { tone = "error", text = e.name .. " 没有可用的安装包" }
+			return true
+		end
+		table.insert(packages, {
+			id = e.id,
+			name = e.name,
+			version = e.version,
+			urls = e.installUrls,
+			repo = e.repo or (store.meta().repo or ""),
+			sourceId = e.sourceId,
+		})
+	end
+	if #packages == 0 then
 		return false
 	end
 	local action = if inst then "update" else "install"
-	start_operation(state, cx, action, entry.installSrc, entry.name, entry.id, inst and inst.id or nil)
+	local label = if inst then ("更新 " .. entry.name) else ("安装 " .. entry.name)
+	if #packages > 1 then
+		label = label .. "（含 " .. tostring(#packages - 1) .. " 个依赖）"
+	end
+	start_operation(state, cx, action, packages, label, entry.key, entry.name, #packages)
 	return true
 end
 
@@ -708,10 +454,6 @@ local function clear_filters(state, cx)
 	state.query = ""
 	state.filter = "all"
 	state.category = CATEGORY_ALL
-	state.source = SOURCE_ALL
-	state.selectOpen = nil
-	state.selectQuery = ""
-	state.selectActive = ""
 	state.pendingRemoval = nil
 	if state.searchFocused then
 		blur_search(state, cx)
@@ -719,76 +461,110 @@ local function clear_filters(state, cx)
 end
 
 local function list_lines(cx, has_warning: boolean): number
-	local reserved = if has_warning then 13 else 10
+	local reserved = if has_warning then 22 else 19
 	return math.max(6, math.floor((cx.rows - reserved) * 0.62))
 end
 
-local function fmt_count(n: any): string
-	local v = tonumber(n) or 0
-	if v >= 10000 then
-		local w = v / 10000
-		if w >= 100 then
-			return string.format("%.0f万", w)
-		end
-		return string.format("%.1f万", w)
-	end
-	return tostring(math.floor(v))
-end
-
 local function detail_view(state, entry, inst, cx)
-	local info = catalog.kind_info(entry.kind)
 	local body: { any } = {}
-	if entry.description and entry.description ~= "" then
-		table.insert(body, ui.text(catalog.excerpt(entry.description, 300)))
+
+	local badges: { any } = {}
+	if entry.official then
+		table.insert(badges, ui.badge("官方", "accent"))
+	end
+	if entry.featured then
+		table.insert(badges, ui.badge("精选", "info"))
+	end
+	if inst then
+		table.insert(badges, ui.badge("已安装", "success"))
+	end
+	if entry.categoryName and entry.categoryName ~= "" then
+		table.insert(badges, ui.badge(entry.categoryName, "neutral"))
+	end
+	if #badges > 0 then
+		table.insert(body, set_key(ui.node("row", {
+			gap = "xs",
+			wrap = true,
+			align = "center",
+		}, badges), "badges"))
 	end
 
-	local rows: { any } = {
-		{ "类型", info.label },
-		{ "分类", entry.category or "—" },
-	}
-	if entry.source and entry.source ~= "" then
-		local source_text = entry.source
-		if entry.verified == true then
-			source_text = source_text .. " · 已认证"
-		end
-		table.insert(rows, { "来源", source_text })
+	if entry.summary and entry.summary ~= "" then
+		table.insert(body, set_key(ui.text({ ui.span(entry.summary, "strong") }), "summary"))
 	end
-	if entry.owner and entry.owner ~= "" then
-		table.insert(rows, { "作者", entry.owner })
+	if entry.description and entry.description ~= "" and entry.description ~= entry.summary then
+		table.insert(body, set_key(ui.text({
+			ui.span(catalog.excerpt(entry.description, 280), "muted"),
+		}), "description"))
+	end
+
+	if type(entry.tags) == "table" and #entry.tags > 0 then
+		local tag_nodes: { any } = {}
+		for _, tag in ipairs(entry.tags) do
+			table.insert(tag_nodes, ui.badge(tag, "muted"))
+		end
+		table.insert(body, set_key(ui.node("row", {
+			gap = "xs",
+			wrap = true,
+			align = "center",
+		}, tag_nodes), "tags"))
+	end
+
+	local rows: { any } = {}
+	if entry.source and entry.source ~= "" then
+		local source_node: any = entry.source
+		if entry.sourceUrl and entry.sourceUrl ~= "" then
+			source_node = ui.link(entry.source, entry.sourceUrl, "link")
+		end
+		table.insert(rows, { "来源", source_node })
+	end
+	if entry.author and entry.author ~= "" then
+		table.insert(rows, { "作者", entry.author })
 	end
 	if entry.version and entry.version ~= "" then
 		table.insert(rows, { "版本", entry.version })
 	end
-	if entry.kind == "skill" then
-		table.insert(rows, {
-			"统计",
-			string.format("下载 %s · 收藏 %s · 安装 %s", fmt_count(entry.downloads), fmt_count(entry.stars), fmt_count(entry.installs)),
-		})
-		if entry.namespace and entry.namespace ~= "" and entry.slug and entry.slug ~= "" then
-			table.insert(rows, { "标识", { ui.span(entry.namespace .. "/" .. entry.slug, "code") } })
-		end
-		if entry.tags and entry.tags ~= "" then
-			table.insert(rows, { "标签", catalog.excerpt(entry.tags, 96) })
-		end
+	if entry.license and entry.license ~= "" then
+		table.insert(rows, { "许可", entry.license })
 	end
-	if entry.url and entry.url ~= "" then
-		table.insert(rows, { "链接", ui.link(catalog.pretty_url(entry.url), entry.url, "link") })
+	if type(entry.requiresBins) == "table" and #entry.requiresBins > 0 then
+		table.insert(rows, { "需要命令", { ui.span(table.concat(entry.requiresBins, ", "), "code") } })
+	end
+	if type(entry.dependsOn) == "table" and #entry.dependsOn > 0 then
+		local spans: { any } = {}
+		for i, dep_id in ipairs(entry.dependsOn) do
+			if i > 1 then
+				table.insert(spans, ui.span(" · ", "muted"))
+			end
+			local dep = entry_by_id(dep_id)
+			local dep_installed = dep ~= nil and store.installed_for(dep) ~= nil
+			local text = dep_id
+			if dep then
+				text = dep.name .. "（" .. dep_id .. "）"
+			end
+			table.insert(spans, ui.span(text, if dep_installed then "success" else "warning"))
+		end
+		table.insert(rows, { "依赖", spans })
+	end
+	if entry.homepage and entry.homepage ~= "" then
+		table.insert(rows, { "主页", ui.link(catalog.pretty_url(entry.homepage), entry.homepage, "link") })
 	elseif inst and inst.dir then
 		table.insert(rows, { "本地目录", { ui.span(inst.dir, "path") } })
 	end
+	if #rows > 0 then
+		table.insert(body, ui.kv(rows))
+	end
 
 	if inst then
-		local text = string.format("已安装 · %s %s", inst.id, inst.version or "")
-		if inst.localSkill then
-			text = text .. " · 本机手工安装"
+		local status_text = "已安装 " .. inst.id
+		if inst.version and inst.version ~= "" then
+			status_text = status_text .. " v" .. inst.version
 		end
-		table.insert(rows, { "状态", { ui.span(text, "success") } })
-	elseif entry.kind == "skill" and entry.installSrc then
-		table.insert(rows, { "状态", { ui.span("未安装", "muted") } })
-	else
-		table.insert(rows, { "状态", { ui.span("仅可查看", "muted") } })
+		if inst.localSkill then
+			status_text = status_text .. " · 本机手工安装"
+		end
+		table.insert(body, ui.text({ ui.span(status_text, "muted") }))
 	end
-	table.insert(body, ui.kv(rows))
 
 	table.insert(body, ui.text({
 		ui.span("第三方技能可能包含可执行脚本；安装后请先查看文件，再确认运行。", "muted"),
@@ -810,7 +586,7 @@ local function detail_view(state, entry, inst, cx)
 	local actions: { any } = {}
 	local busy = state.busy ~= nil
 	local confirming = inst ~= nil and state.pendingRemoval == inst.id and inst.id ~= SELF_ID
-	local can_install = entry.kind == "skill" and entry.installSrc ~= nil and entry.orphan == nil
+	local can_install = entry.orphan == nil and type(entry.installUrls) == "table" and #entry.installUrls > 0
 	local self_plugin = inst ~= nil and inst.id == SELF_ID
 
 	if confirming then
@@ -867,9 +643,9 @@ local function detail_view(state, entry, inst, cx)
 			}))
 		end
 
-		local has_url = entry.url and entry.url ~= ""
+		local has_url = entry.homepage and entry.homepage ~= ""
 		if has_url or inst then
-			table.insert(actions, ui.button(if has_url then "SkillHub" else "目录", {
+			table.insert(actions, ui.button(if has_url then "GitHub" else "目录", {
 				icon = if has_url then "globe" else "folder-open",
 				variant = if #actions == 0 then "primary" else "default",
 				keys = { "o" },
@@ -895,6 +671,7 @@ local function detail_view(state, entry, inst, cx)
 
 	if #actions > 0 then
 		table.insert(body, ui.node("row", {
+			key = "actions",
 			gap = "sm",
 			wrap = true,
 			align = "center",
@@ -905,15 +682,16 @@ local function detail_view(state, entry, inst, cx)
 		table.insert(body, ui.code(catalog.tail(catalog.clean_log(state.log), 2400)))
 	end
 
-	local meta = info.label
-	if inst then
-		meta = "已安装 · " .. inst.id
+	local meta = if entry.version and entry.version ~= "" then "v" .. entry.version else "未标注版本"
+	if entry.categoryName and entry.categoryName ~= "" then
+		meta = meta .. " · " .. entry.categoryName
 	end
 	local card = ui.card({ ui.span(entry.name, "strong") }, body)
 	local p = card.p or {}
 	p.key = "detail"
-	p.icon = info.icon
+	p.icon = entry.icon or "sparkle"
 	p.meta = meta
+	p.role = "skill-detail"
 	card.p = p
 	return card
 end
@@ -926,7 +704,7 @@ local function empty_error_view(state, cx)
 	return ui.node("empty", {
 		key = "empty",
 		icon = "sparkle",
-		title = "无法加载 SkillHub 技能目录",
+		title = "无法加载技能库",
 		text = err,
 		tone = "error",
 	}, {
@@ -936,35 +714,26 @@ local function empty_error_view(state, cx)
 			keys = { "r" },
 			actions = { click = "retry" },
 		}),
-		ui.button("打开 SkillHub", {
+		ui.button("打开技能库仓库", {
 			icon = "globe",
-			actions = { click = "open-catalog" },
+			actions = { click = "open-repo" },
 		}),
 	})
 end
 
 local function main_view(state, cx): any
-	local counts = store.counts()
-	local tc = tab_counts(state)
-	local entries_list = store.catalog_entries()
+	local entries = store.entries()
 	local loading = store.catalog_loading()
 	local cat_err = store.catalog_error()
 	local inst_err = store.installed_error()
+	local meta = store.meta()
+	local counts = store.counts()
+	local repo = meta.repo or "jwl93/skills"
 
 	local head_spans: { any } = {
-		ui.span("技能市场", "strong"),
+		ui.span("技能库", "strong"),
+		ui.span("  " .. repo, "muted"),
 	}
-	local loaded_count = #entries_list
-	local total_count = store.catalog_total()
-	if total_count > 0 then
-		local count_text = if loaded_count < total_count
-			then string.format("已加载 %d / 共 %d 条", loaded_count, total_count)
-			else string.format("共 %d 条", total_count)
-		table.insert(head_spans, ui.span(
-			string.format("  SkillHub · %s · 已安装 %d", count_text, counts.installed),
-			"muted"
-		))
-	end
 	if loading then
 		table.insert(head_spans, ui.span("  · 刷新中…", "pending"))
 	end
@@ -981,36 +750,35 @@ local function main_view(state, cx): any
 			actions = { click = "refresh" },
 			busy = loading,
 		}),
-		ui.button("SkillHub", {
+		ui.button("GitHub", {
 			icon = "globe",
 			size = "sm",
 			variant = "quiet",
-			actions = { click = "open-catalog" },
+			actions = { click = "open-repo" },
 		}),
 	}), "header")
+	header.p.role = "skill-header"
 
-	if #entries_list == 0 then
+	if #entries == 0 then
 		local list_children: { any } = { header }
 		if loading then
-			table.insert(list_children, ui.progress(nil, "正在获取 SkillHub 技能目录…"))
+			table.insert(list_children, ui.progress(nil, "正在获取技能库目录…"))
 		elseif cat_err ~= nil then
 			table.insert(list_children, empty_error_view(state, cx))
 		else
 			table.insert(list_children, ui.node("empty", {
 				key = "empty",
 				icon = "sparkle",
-				title = "没有找到技能",
-				text = if state.query ~= ""
-					then "换个关键词试试，或清除搜索条件查看全部技能。"
-					else "SkillHub 当前没有返回可用技能。",
+				title = "技能库为空",
+				text = "目录中还没有技能，或搜索条件过严。",
 			}, {
 				ui.button("清除搜索", {
 					icon = "funnel-x",
 					actions = { click = "clear" },
 				}),
-				ui.button("打开 SkillHub", {
+				ui.button("打开技能库仓库", {
 					icon = "globe",
-					actions = { click = "open-catalog" },
+					actions = { click = "open-repo" },
 				}),
 			}))
 		end
@@ -1020,23 +788,36 @@ local function main_view(state, cx): any
 	local visible = current_entries(state)
 	local selected = select_default(state, visible)
 	local has_warning = cat_err ~= nil or inst_err ~= nil
+	local tc = tab_counts(state)
+
+	local stats_items = {
+		{ label = "技能", value = tostring(counts.total) },
+		{ label = "已安装", value = tostring(counts.installed), tone = if counts.installed > 0 then "success" else nil },
+		{ label = "官方", value = tostring(counts.official) },
+		{ label = "分类", value = tostring(#store.categories()) },
+	}
+	local stats = ui.stats(stats_items)
+	stats.p = stats.p or {}
+	stats.p.key = "stats"
+	stats.p.role = "skill-stats"
 
 	local filters = {
-		{ id = "all", label = "全部 " .. tostring(tc.all) },
-		{ id = "installed", label = "已安装 " .. tostring(tc.installed) },
-		{ id = "verified", label = "已认证 " .. tostring(tc.verified) },
-		{ id = "community", label = "社区 " .. tostring(tc.community) },
+		{ id = "all", label = "全部", badge = tostring(tc.all) },
+		{ id = "installed", label = "已安装", badge = tostring(tc.installed) },
+		{ id = "official", label = "官方", badge = tostring(tc.official) },
+		{ id = "featured", label = "精选", badge = tostring(tc.featured) },
 	}
 
 	local input = ui.node("input", {
 		key = "query",
 		text = state.query,
 		cursor = catalog.utf16_len(state.query),
-		placeholder = "搜索 SkillHub 技能名称、描述或标签…",
+		placeholder = "搜索技能名称、标签或说明…",
 		icon = "search",
 		keys = { "cmd", "f" },
 		clear = true,
 	})
+
 	local tabs = ui.node("tabs", {
 		key = "filters",
 		variant = "segmented",
@@ -1044,42 +825,18 @@ local function main_view(state, cx): any
 		items = filters,
 	})
 
-	local cat_all, cat_shown, cat_active = shown_select(state, "category")
-	local src_all, src_shown, src_active = shown_select(state, "source")
-	local category_open = state.selectOpen == "category"
-	local source_open = state.selectOpen == "source"
-	local category_select = ui.node("select", {
-		key = "category",
-		variant = "quiet",
-		label = "分类",
-		value = category_value(state),
-		options = cat_shown,
-		search = true,
-		open = category_open,
-		query = if category_open then state.selectQuery else "",
-		cursor = if category_open then catalog.utf16_len(state.selectQuery) else nil,
-		active = cat_active,
-		total = #cat_all,
-		empty = "没有匹配的分类",
-		placeholder = "搜索分类…",
-		title = "按分类筛选",
+	local cc = category_counts(state)
+	local cat_items: { any } = { { id = CATEGORY_ALL, label = "全部", count = cc[CATEGORY_ALL] or 0 } }
+	for _, c in ipairs(store.categories()) do
+		table.insert(cat_items, { id = c.id, label = c.name, count = cc[c.id] or 0 })
+	end
+	local nav = ui.node("nav", {
+		key = "categories",
+		variant = "pills",
+		active = state.category,
+		items = cat_items,
 	})
-	local source_select = ui.node("select", {
-		key = "source",
-		variant = "quiet",
-		label = "来源",
-		value = source_value(state),
-		options = src_shown,
-		search = true,
-		open = source_open,
-		query = if source_open then state.selectQuery else "",
-		cursor = if source_open then catalog.utf16_len(state.selectQuery) else nil,
-		active = src_active,
-		total = #src_all,
-		empty = "没有匹配的来源",
-		placeholder = "搜索来源…",
-		title = "按来源筛选",
-	})
+
 	local toolbar = ui.node("row", {
 		key = "toolbar",
 		gap = "sm",
@@ -1088,8 +845,7 @@ local function main_view(state, cx): any
 	}, {
 		tabs,
 		ui.node("row", { grow = 1 }),
-		category_select,
-		source_select,
+		nav,
 	})
 
 	local filters_active = has_active_filters(state)
@@ -1098,13 +854,17 @@ local function main_view(state, cx): any
 		local spans: { any } = {
 			ui.span(string.format("显示 %d 条", #visible), "muted"),
 		}
-		if category_value(state) ~= CATEGORY_ALL then
-			local label = select_option_label(cat_all, category_value(state)) or category_value(state)
-			table.insert(spans, ui.span(" · 分类：" .. label, "muted"))
+		if state.filter ~= "all" then
+			local names = { all = "全部", installed = "已安装", official = "官方", featured = "精选" }
+			table.insert(spans, ui.span(" · 类型：" .. (names[state.filter] or state.filter), "muted"))
 		end
-		if source_value(state) ~= SOURCE_ALL then
-			local label = select_option_label(src_all, source_value(state)) or source_value(state)
-			table.insert(spans, ui.span(" · 来源：" .. label, "muted"))
+		if state.category ~= CATEGORY_ALL then
+			for _, c in ipairs(store.categories()) do
+				if c.id == state.category then
+					table.insert(spans, ui.span(" · 分类：" .. c.name, "muted"))
+					break
+				end
+			end
 		end
 		if state.query ~= "" then
 			table.insert(spans, ui.span(" · 搜索：" .. state.query, "muted"))
@@ -1128,61 +888,56 @@ local function main_view(state, cx): any
 	local items: { any } = {}
 	for _, e in ipairs(visible) do
 		local inst = store.installed_for(e)
-		local info = catalog.kind_info(e.kind)
-		local value: any
-		if state.busy and state.busy.entryId == e.id then
-			value = { ui.span("进行中…", "warning") }
-		elseif inst then
-			value = { ui.span("已安装", "success") }
-		else
-			local spans: { any } = {}
-			if e.verified == true then
-				table.insert(spans, ui.span("已认证", "accent"))
-				table.insert(spans, ui.span(" · ", "muted"))
-			end
-			if e.kind == "skill" then
-				table.insert(spans, ui.span(fmt_count(e.downloads) .. " 下载", "muted"))
-			else
-				table.insert(spans, ui.span(info.label, "muted"))
-			end
-			value = spans
+		local row_children: { any } = {
+			ui.text({ ui.span(e.name, "strong") }),
+		}
+		if e.official then
+			table.insert(row_children, ui.badge("官方", "accent"))
 		end
-		local detail = catalog.excerpt(e.description or "", 76)
-		if detail == "" and e.namespace and e.slug then
-			detail = e.namespace .. "/" .. e.slug
+		if e.featured then
+			table.insert(row_children, ui.badge("精选", "info"))
 		end
-		table.insert(items, {
-			label = e.name,
-			detail = detail,
-			value = value,
-			icon = info.icon,
-			tone = if inst then "success" else nil,
-		})
-	end
-	local list = ui.list(items)
-	local lp = list.p or {}
-	lp.key = "results"
-	lp.selected = if selected then LIST_PREFIX .. selected.key else nil
-	lp.filter = state.query
-	lp.empty = { ui.span(if filters_active then "没有符合筛选条件的条目" else "目录为空", "muted") }
-	lp.max = { lines = list_lines(cx, has_warning) }
-	list.p = lp
-	if list.c then
-		for i, e in ipairs(visible) do
-			if list.c[i] then
-				list.c[i].p = list.c[i].p or {}
-				list.c[i].p.key = e.key
-			end
+		if inst then
+			table.insert(row_children, ui.badge("已安装", "success"))
 		end
+		local value_spans: { any } = {}
+		if state.busy and state.busy.entryKey == e.key then
+			value_spans = { ui.span("进行中…", "warning") }
+		elseif e.version and e.version ~= "" then
+			value_spans = { ui.span("v" .. e.version, "muted") }
+		end
+		local tone: string? = nil
+		if inst then
+			tone = "success"
+		elseif e.official then
+			tone = "accent"
+		end
+		table.insert(items, ui.node("item", {
+			key = e.key,
+			icon = e.icon or "sparkle",
+			tone = tone,
+			detail = e.summary or "",
+			value = value_spans,
+		}, {
+			ui.node("row", { gap = "xs", align = "center" }, row_children),
+		}))
 	end
 
-	local root_children: { any } = { header, input, toolbar }
+	local list = ui.node("list", {
+		key = "results",
+		selected = if selected then LIST_PREFIX .. selected.key else nil,
+		filter = state.query,
+		empty = { ui.span(if filters_active then "没有符合筛选条件的技能" else "技能库为空", "muted") },
+		max = { lines = list_lines(cx, has_warning) },
+	}, items)
+
+	local root_children: { any } = { header, stats, input, toolbar }
 	if summary ~= nil then
 		table.insert(root_children, summary)
 	end
 	if cat_err ~= nil then
 		table.insert(root_children, set_key(ui.text({
-			ui.span("目录刷新失败：" .. cat_err .. "，当前显示缓存目录。", "warning"),
+			ui.span("技能库刷新失败：" .. cat_err .. "，当前显示缓存目录。", "warning"),
 		}), "warning"))
 	end
 	if inst_err ~= nil then
@@ -1191,58 +946,56 @@ local function main_view(state, cx): any
 		}), "warning-inst"))
 	end
 
-	local list_col_children: { any } = { list }
-	local more_error = store.catalog_more_error()
-	if store.catalog_has_more() or store.catalog_loading_more() or more_error ~= nil then
-		local footer_text = if more_error ~= nil
-			then "加载更多失败：" .. more_error
-			else string.format("已加载 %d / 共 %d 条", loaded_count, total_count)
-		local footer = set_key(ui.node("row", {
-			gap = "sm",
-			align = "center",
-			role = "market-more",
-		}, {
-			ui.text({ ui.span(footer_text, if more_error ~= nil then "warning" else "muted") }),
-			ui.node("row", { grow = 1 }),
-			ui.button(if store.catalog_loading_more() then "加载中…" else "加载更多", {
-				size = "sm",
-				variant = "quiet",
-				keys = { "m" },
-				actions = { click = "load-more" },
-				busy = store.catalog_loading_more(),
-				disabled = store.catalog_loading_more() and "正在加载更多" or false,
-			}),
-		}), "more")
-		table.insert(list_col_children, footer)
-	end
 	local list_col = ui.node("col", {
 		key = "results-pane",
-		role = "market-list-pane",
+		role = "skill-list-pane",
 		grow = 1,
 		basis = 0,
 		gap = "sm",
-	}, list_col_children)
+	}, { list })
+
 	local content_children: { any } = { list_col }
 	if selected then
 		table.insert(content_children, ui.node("col", {
 			key = "detail-pane",
-			role = "market-detail-pane",
+			role = "skill-detail-pane",
 			basis = "content",
 			min = { w = "44ch" },
 			max = { w = "64ch" },
 		}, {
 			detail_view(state, selected, store.installed_for(selected), cx),
 		}))
+	else
+		table.insert(content_children, ui.node("col", {
+			key = "detail-pane",
+			role = "skill-detail-pane",
+			basis = "content",
+			min = { w = "44ch" },
+			max = { w = "64ch" },
+		}, {
+			ui.node("empty", {
+				key = "no-match",
+				icon = "search",
+				title = "没有匹配的技能",
+				text = "调整搜索词或清除筛选条件后重试。",
+			}, {
+				ui.button("清除筛选", {
+					icon = "funnel-x",
+					actions = { click = "clear-filters" },
+				}),
+			}),
+		}))
 	end
 	table.insert(root_children, ui.node("row", {
 		key = "content",
-		role = "market-content",
+		role = "skill-content",
 		gap = "lg",
 		align = "stretch",
 	}, content_children))
+
 	local root = ui.col(root_children)
 	root.p = root.p or {}
-	root.p.role = "market-page"
+	root.p.role = "skill-page"
 	return root
 end
 
@@ -1266,11 +1019,7 @@ tern.block.define("market", {
 			query = "",
 			filter = "all",
 			category = CATEGORY_ALL,
-			source = SOURCE_ALL,
-			selectOpen = nil,
-			selectQuery = "",
-			selectActive = "",
-			selectedId = nil,
+			selectedKey = nil,
 			searchFocused = false,
 			show_log = false,
 			message = nil,
@@ -1292,14 +1041,11 @@ tern.block.define("market", {
 					end
 				end
 			end
-			if type(saved.category) == "string" and saved.category ~= "" and saved.category ~= "all" then
+			if type(saved.category) == "string" and saved.category ~= "" then
 				st.category = saved.category
 			end
-			if type(saved.source) == "string" and saved.source ~= "" and saved.source ~= "all" then
-				st.source = saved.source
-			end
-			if type(saved.selectedId) == "string" then
-				st.selectedId = saved.selectedId
+			if type(saved.selectedKey) == "string" then
+				st.selectedKey = saved.selectedKey
 			end
 			if type(saved.show_log) == "boolean" then
 				st.show_log = saved.show_log
@@ -1317,7 +1063,7 @@ tern.block.define("market", {
 		blocks[cx.pane] = st
 		store.register(cx)
 		store.refresh_installed()
-		store.ensure_catalog(false, st.query)
+		store.ensure_catalog(false)
 
 		if st.busy then
 			pcall(function()
@@ -1369,7 +1115,7 @@ tern.block.define("market", {
 	end,
 
 	title = function(state): string?
-		local n = #store.catalog_entries()
+		local n = #store.entries()
 		if n > 0 then
 			return "技能市场 (" .. n .. ")"
 		end
@@ -1388,62 +1134,6 @@ tern.block.define("market", {
 		local ctrl, alt, meta = key.ctrl, key.alt, key.meta
 		local modded = ctrl or alt or meta
 
-		if state.selectOpen then
-			local kind = state.selectOpen
-			if name == "escape" then
-				state.selectOpen = nil
-				state.selectQuery = ""
-				state.selectActive = ""
-				return true
-			elseif name == "enter" then
-				return select_commit(state, kind)
-			elseif name == "up" then
-				select_move(state, kind, -1)
-				return true
-			elseif name == "down" then
-				select_move(state, kind, 1)
-				return true
-			elseif name == "home" then
-				local _, shown = shown_select(state, kind)
-				if shown[1] then
-					state.selectActive = shown[1].value
-				end
-				return true
-			elseif name == "end" then
-				local _, shown = shown_select(state, kind)
-				if shown[#shown] then
-					state.selectActive = shown[#shown].value
-				end
-				return true
-			elseif name == "backspace" then
-				if ctrl or meta then
-					state.selectQuery = ""
-				else
-					state.selectQuery = catalog.drop_last(state.selectQuery or "")
-				end
-				reset_select_active(state, kind)
-				return true
-			elseif name == "paste" then
-				local pasted = string.gsub(tostring(text or ""), "[\r\n]+", " ")
-				if pasted ~= "" then
-					state.selectQuery = catalog.tail((state.selectQuery or "") .. pasted, 80)
-					reset_select_active(state, kind)
-				end
-				return true
-			elseif name == "tab" then
-				state.selectOpen = nil
-				state.selectQuery = ""
-				state.selectActive = ""
-				return true
-			elseif not modded and type(text) == "string" and text ~= "" then
-				local typed = string.gsub(text, "[\r\n]+", " ")
-				state.selectQuery = catalog.tail((state.selectQuery or "") .. typed, 80)
-				reset_select_active(state, kind)
-				return true
-			end
-			return true
-		end
-
 		if name == "up" then
 			return move_selection(state, -1)
 		elseif name == "down" then
@@ -1461,7 +1151,6 @@ tern.block.define("market", {
 		if state.searchFocused then
 			if name == "escape" then
 				state.query = ""
-				store.schedule_query(state.query)
 				blur_search(state, cx)
 				return true
 			elseif name == "enter" then
@@ -1473,19 +1162,16 @@ tern.block.define("market", {
 				else
 					state.query = catalog.drop_last(state.query)
 				end
-				store.schedule_query(state.query)
 				return true
 			elseif name == "paste" then
 				local pasted = string.gsub(text or "", "[\r\n]+", " ")
 				if pasted ~= "" then
 					state.query = catalog.tail(state.query .. pasted, 200)
-					store.schedule_query(state.query)
 				end
 				return true
 			elseif not modded and type(text) == "string" and text ~= "" then
 				local typed = string.gsub(text, "[\r\n]+", " ")
 				state.query = catalog.tail(state.query .. typed, 200)
-				store.schedule_query(state.query)
 				return true
 			end
 			return false
@@ -1526,9 +1212,6 @@ tern.block.define("market", {
 		elseif k == "r" then
 			store.ensure_catalog(true)
 			store.refresh_installed()
-			return true
-		elseif k == "m" then
-			store.load_more()
 			return true
 		elseif k == "i" then
 			return install_selected(state, cx)
@@ -1574,7 +1257,7 @@ tern.block.define("market", {
 		local inst = if selected then store.installed_for(selected) else nil
 
 		if ev.ev == "select" then
-			if ev.id == "main.toolbar.filters" then
+			if ev.id == TABS_ID then
 				for _, f in ipairs(FILTER_ORDER) do
 					if f == ev.item then
 						state.filter = f
@@ -1586,11 +1269,27 @@ tern.block.define("market", {
 					blur_search(state, cx)
 				end
 				return
+			elseif ev.id == NAV_ID and type(ev.item) == "string" then
+				if ev.item == CATEGORY_ALL then
+					state.category = CATEGORY_ALL
+				else
+					for _, c in ipairs(store.categories()) do
+						if c.id == ev.item then
+							state.category = ev.item
+							break
+						end
+					end
+				end
+				state.pendingRemoval = nil
+				if state.searchFocused then
+					blur_search(state, cx)
+				end
+				return
 			elseif ev.id == LIST_ID and type(ev.item) == "string" then
 				local key = string.sub(ev.item, #LIST_PREFIX + 1)
 				for _, e in ipairs(current_entries(state)) do
 					if e.key == key then
-						state.selectedId = e.id
+						state.selectedKey = e.key
 						state.pendingRemoval = nil
 						break
 					end
@@ -1604,7 +1303,7 @@ tern.block.define("market", {
 			local key = string.sub(ev.item, #LIST_PREFIX + 1)
 			for _, e in ipairs(current_entries(state)) do
 				if e.key == key then
-					state.selectedId = e.id
+					state.selectedKey = e.key
 					open_target(cx, e, store.installed_for(e))
 					break
 				end
@@ -1612,28 +1311,6 @@ tern.block.define("market", {
 			return
 		elseif ev.ev == "focus" and ev.id == QUERY_ID then
 			focus_search(state, cx)
-			return
-		elseif ev.ev == "toggle" and (ev.id == "main.toolbar.category" or ev.id == "main.toolbar.source") then
-			local kind = if ev.id == "main.toolbar.category" then "category" else "source"
-			if ev.open then
-				state.selectOpen = kind
-				state.selectQuery = ""
-				state.selectActive = if kind == "category" then category_value(state) else source_value(state)
-			elseif state.selectOpen == kind then
-				state.selectOpen = nil
-				state.selectQuery = ""
-				state.selectActive = ""
-			end
-			if state.searchFocused then
-				blur_search(state, cx)
-			end
-			return
-		elseif ev.ev == "change" and (ev.id == "main.toolbar.category" or ev.id == "main.toolbar.source") then
-			local kind = if ev.id == "main.toolbar.category" then "category" else "source"
-			set_filter_value(state, kind, ev.value)
-			if state.searchFocused then
-				blur_search(state, cx)
-			end
 			return
 		end
 
@@ -1643,7 +1320,6 @@ tern.block.define("market", {
 		local act = ev.act
 		if act == "clear" then
 			state.query = ""
-			store.schedule_query(state.query)
 		elseif act == "clear-filters" then
 			clear_filters(state, cx)
 		elseif act == "refresh" or act == "retry" then
@@ -1652,9 +1328,7 @@ tern.block.define("market", {
 			end
 			store.ensure_catalog(true)
 			store.refresh_installed()
-		elseif act == "load-more" then
-			store.load_more()
-		elseif act == "open-catalog" then
+		elseif act == "open-repo" then
 			pcall(function()
 				cx:open(PAGE_URL)
 			end)
@@ -1669,13 +1343,13 @@ tern.block.define("market", {
 		elseif act == "open" then
 			open_target(cx, selected, inst)
 		elseif act == "copy-link" then
-			if selected and selected.url and selected.url ~= "" then
-				pcall(function() cx:copy(selected.url) end)
+			if selected and selected.homepage and selected.homepage ~= "" then
+				pcall(function()
+					cx:copy(selected.homepage)
+				end)
 			end
 		elseif act == "toggle-log" then
 			state.show_log = not state.show_log
-		elseif act == "focus-search" then
-			focus_search(state, cx)
 		end
 	end,
 
@@ -1684,8 +1358,7 @@ tern.block.define("market", {
 			query = state.query,
 			filter = state.filter,
 			category = state.category,
-			source = state.source,
-			selectedId = state.selectedId,
+			selectedKey = state.selectedKey,
 			show_log = state.show_log,
 			message = state.message,
 			log = state.log,

@@ -1,44 +1,70 @@
-/* Keep filter controls on the toolbar baseline and long selected labels compact. */
+/* Skill library page: header, stat strip, filters, skill list and detail card. */
+[data-role="skill-page"] {
+  container-type: inline-size;
+  gap: 10px;
+  min-height: 0;
+}
+[data-role="skill-header"] {
+  align-items: center;
+  padding-bottom: 2px;
+}
+[data-role="skill-header"] > .sf-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+[data-role="skill-header"] .sf-t-strong {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+[data-role="skill-stats"] {
+  margin-top: 2px;
+}
+[data-role="skill-stats"] .sf-stat {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+[data-role="skill-stats"] .sf-stat-value {
+  font-size: 20px;
+  line-height: 26px;
+}
+
+/* Filters and search sit on one wrapping toolbar line. */
+[data-surface="plugin.skill-market.market"] .sf-input {
+  border-radius: 9px;
+}
+[data-surface="plugin.skill-market.market"] [data-id="main.toolbar"] {
+  align-items: center;
+  row-gap: 6px;
+}
 [data-surface="plugin.skill-market.market"] .sf-tabs.seg {
   align-self: center;
   margin-left: 0;
   margin-right: 0;
 }
-[data-surface="plugin.skill-market.market"] .sf-select .sf-select-v {
-  max-width: 32ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+[data-surface="plugin.skill-market.market"] [data-id="main.toolbar.categories"] {
+  align-self: center;
 }
 
-/* Master-detail page: a compact list beside the selected skill's card. */
-[data-role="market-page"] {
-  container-type: inline-size;
-}
-[data-role="market-header"] {
-  padding-bottom: 2px;
-}
-[data-role="market-header"] .sf-t-strong {
-  font-size: 15px;
-  font-weight: 600;
-}
-[data-role="market-content"] {
+/* Master-detail: dense skill list beside the selected skill's card. */
+[data-role="skill-content"] {
   flex: 1 1 auto;
   align-items: stretch;
   min-width: 0;
   min-height: 0;
 }
-[data-role="market-list-pane"] {
+[data-role="skill-list-pane"] {
   min-width: 0;
   min-height: 0;
 }
-[data-role="market-list-pane"] .sf-list {
+[data-role="skill-list-pane"] .sf-list {
   flex: 1 1 auto;
   height: auto;
   max-height: none !important;
   min-height: 0;
 }
-[data-role="market-detail-pane"] {
+[data-role="skill-detail-pane"] {
   position: sticky;
   top: 0;
   align-self: flex-start;
@@ -47,22 +73,59 @@
   overflow-x: hidden;
   padding-right: 2px;
 }
-[data-role="market-detail-pane"] .sf-card {
+[data-role="skill-detail"] {
   min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--l2);
+  background: var(--fill-1, var(--surface));
+}
+[data-role="skill-detail"] .sf-card-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--l1);
+}
+[data-role="skill-detail"] .sf-card-icon {
+  color: var(--accent);
+}
+[data-role="skill-detail"] .sf-card-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+[data-role="skill-detail"] .sf-card-meta {
+  font-size: 11.5px;
+  color: var(--t3);
 }
 
-/* One-line rows keep the list dense and scannable. */
+/* Skill rows: name with small badges, one-line summary, quiet version. */
 [data-surface="plugin.skill-market.market"] .sf-item {
   min-height: 42px;
+  border-radius: 8px;
 }
-[data-surface="plugin.skill-market.market"] .sf-item-label {
-  max-width: 38ch;
+[data-surface="plugin.skill-market.market"] .sf-item-field {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 58%;
+  overflow: hidden;
+}
+[data-surface="plugin.skill-market.market"] .sf-item-field .sf-t-strong {
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  max-width: 34ch;
+}
+[data-surface="plugin.skill-market.market"] .sf-item-field .sf-badge {
+  height: 16px;
+  padding: 0 5px;
+  font-size: 10px;
 }
 [data-surface="plugin.skill-market.market"] .sf-item-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -70,25 +133,43 @@
 [data-surface="plugin.skill-market.market"] .sf-item-value {
   flex: none;
   white-space: nowrap;
+  font-size: 11.5px;
+}
+
+/* Badges inside the detail card get a touch more breathing room. */
+[data-role="skill-detail"] .sf-badge {
+  height: 19px;
+  padding: 0 7px;
+}
+[data-role="skill-detail"] .sf-kv {
+  margin-top: 4px;
+}
+[data-role="skill-detail"] .sf-code {
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+}
+[data-role="skill-detail"] .sf-button {
+  border-radius: 8px;
 }
 
 @container (max-width: 760px) {
-  [data-role="market-content"] {
+  [data-role="skill-content"] {
     flex-direction: column;
     align-items: stretch;
   }
-  [data-role="market-list-pane"],
-  [data-role="market-detail-pane"] {
+  [data-role="skill-list-pane"],
+  [data-role="skill-detail-pane"] {
     width: 100%;
     max-width: none !important;
     flex: none !important;
   }
-  [data-role="market-detail-pane"] {
+  [data-role="skill-detail-pane"] {
     position: static;
     max-height: none;
     overflow: visible;
   }
-  [data-role="market-list-pane"] .sf-list {
+  [data-role="skill-list-pane"] .sf-list {
     flex: none;
     height: auto;
     max-height: 52vh !important;

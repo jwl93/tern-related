@@ -1,10 +1,10 @@
 --!nonstrict
--- Window half: the command that opens the skill marketplace block and a small
+-- Window half: the command that opens the skill library block and a small
 -- widget-bar entry that jumps to it.
 
 local KIND = "skill-market.market"
 local BLOCK_TITLE = "技能市场"
-local PAGE_URL = "https://skillhub.cn"
+local REPO_URL = "https://github.com/jwl93/skills"
 
 local function open_marketplace(cx)
 	for _, pane in cx.session:panes() do
@@ -22,7 +22,7 @@ end
 tern.command({
 	id = "open",
 	title = "打开技能市场",
-	description = "浏览 SkillHub，搜索、安装并管理 agent 技能",
+	description = "浏览 jwl93 技能库，搜索、安装并管理 agent 技能",
 	group = "技能市场",
 	icon = "sparkle",
 	run = open_marketplace,
@@ -39,9 +39,9 @@ end
 local function summary_key(s)
 	return table.concat({
 		tostring(s.catalogCount or 0),
-		tostring(s.loadedCount or 0),
 		tostring(s.installedCount or 0),
-		tostring(s.verifiedCount or 0),
+		tostring(s.officialCount or 0),
+		tostring(s.featuredCount or 0),
 		tostring(s.updatedAt or 0),
 	}, "|")
 end
@@ -51,43 +51,43 @@ local last_key = ""
 local function widget_view()
 	local s = summary()
 	local catalog_count = tonumber(s.catalogCount) or 0
-	local loaded_count = tonumber(s.loadedCount) or 0
 	local installed_count = tonumber(s.installedCount) or 0
-	local verified_count = tonumber(s.verifiedCount) or 0
+	local official_count = tonumber(s.officialCount) or 0
+	local featured_count = tonumber(s.featuredCount) or 0
+	local repo = tostring(s.repo or "jwl93/skills")
 	local rows: { any } = {}
 	if catalog_count > 0 then
-		local count_text = if loaded_count > 0 and loaded_count < catalog_count
-			then loaded_count .. " / " .. catalog_count .. " 条"
-			else catalog_count .. " 条"
+		local parts = { catalog_count .. " 个技能", "已安装 " .. installed_count }
+		if official_count > 0 then
+			table.insert(parts, "官方 " .. official_count)
+		end
+		if featured_count > 0 then
+			table.insert(parts, "精选 " .. featured_count)
+		end
 		table.insert(rows, {
 			id = "counts",
-			label = "目录",
-			text = count_text .. " · 已认证 " .. verified_count .. " · 已安装 " .. installed_count,
+			label = "技能库",
+			text = table.concat(parts, " · "),
 		})
 	else
 		table.insert(rows, {
 			id = "counts",
-			label = "目录",
-			text = "首次打开后获取 SkillHub 技能目录",
+			label = "技能库",
+			text = "首次打开后获取 " .. repo .. " 的技能目录",
 		})
 	end
 	table.insert(rows, {
 		id = "source",
 		label = "来源",
-		text = "SkillHub（skillhub.cn）",
-		href = PAGE_URL,
+		text = repo,
+		href = REPO_URL,
 	})
 	table.insert(rows, {
 		id = "open",
 		text = "搜索、安装、更新与卸载 agent 技能",
 		actions = { { id = "open", label = "打开技能" } },
 	})
-	local widget_text = if catalog_count > 0 then
-		if loaded_count > 0 and loaded_count < catalog_count
-			then "技能 " .. loaded_count .. "/" .. catalog_count
-			else "技能 " .. catalog_count
-		else
-			"技能"
+	local widget_text = if catalog_count > 0 then "技能 " .. catalog_count else "技能"
 	return {
 		text = widget_text,
 		icon = "sparkle",
@@ -99,7 +99,7 @@ end
 
 tern.chrome.widget("skill-market", {
 	name = "技能市场",
-	description = "打开 SkillHub 技能市场",
+	description = "打开 jwl93 技能库技能市场",
 	icon = "sparkle",
 	styles = { "text" },
 	render = function(_pane)
