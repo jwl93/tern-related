@@ -21,6 +21,17 @@ tern plugin install github.com/jwl93/tern-related/plugins/github-activity
 - 注意：「未读」是 GitHub 通知（Notifications）自己的未读状态；在浏览器或 Tern 里点开链接不会自动把它标为已读，只有在 GitHub 通知页打开或调用通知 API 标已读后才会变化。卡片中的「标已读」按钮会调用 `PATCH /notifications/threads/{id}`。
 - 除点击行内「标已读」时调用 `PATCH /notifications/threads/{id}` 外，数据请求只读 GitHub API 的 `/notifications`、`/search/issues` 和 GraphQL 的 PR 状态 / 最新评论查询；不会自动标记通知已读。
 
+## 可选：新通知自动解读（绑定会话）
+
+卡片顶部新增「新通知自动解读」：
+
+1. 先聚焦一个 agent / omp 会话面板（或停在包含该会话的 tab），打开 GitHub 动态卡片。
+2. 点击「绑定当前会话」。按钮会记录当前 agent 的 pane 与 omp 会话文件；之后 focus 可以切走，绑定仍有效。
+3. 有新通知或已有通知线程收到新回复时，插件会把通知内容（仓库、编号/链接、标题、最新回复摘要）作为一条消息发给绑定的会话，并要求它用中文解读「发生了什么 / 是否需要处理 / 建议回复」，同时明确禁止自动评论、关闭或修改任何 GitHub 状态。
+4. 可以随时「暂停」「开启」「重新绑定」或「解绑」；绑定会话关闭后自动暂停，等重新绑定后继续。
+5. 只触发首次安装后新出现或更新的通知；首次拉取只建立基线，不会把已有未读全部发给会话。队列最多保留 20 条，同一线程更新会合并成最新一条；会话正忙时会等待空闲后再发送。
+6. 实现上把 host half 负责的通知轮询 / 入队、window half 负责的绑定 UI / 发送解耦；host half 仍是通知队列的唯一写入方，window half 通过 `hosts:send` 领取并投递。
+
 ## 需要的环境
 
 - `gh` CLI（GitHub 官方 CLI）已安装并已认证：

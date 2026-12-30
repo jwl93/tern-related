@@ -7,6 +7,8 @@ local widget = require("./widget")
 
 local REFRESH_MS = 60000
 local GH_TIMEOUT_MS = 20000
+local TRIGGER_LIMIT = 20
+local SEEN_LIMIT = 500
 local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or ""
 
 local snap: any = tern.kv.get("snapshot") or {}
@@ -368,6 +370,98 @@ local function search_items(raw: any): { any }
 	return list
 end
 
+local function table_value(key: string): any
+	local ok, value = pcall(tern.kv.get, key)
+	if ok and type(value) == "table" then
+		return value
+	end
+	return {}
+end
+
+local function set_kv(key: string, value: any)
+	pcall(tern.kv.set, key, value)
+end
+
+-- Remember every unread thread we have seen and queue only genuinely new or
+-- updated threads for the window half's auto-interpret binding. The first
+-- successful poll only establishes the baseline, so existing unread items do
+-- not trigger a burst of prompts after install or upgrade.
+local function note_threads(notes: { any })
+	local seen = table_value("seenThreads")
+	local initialized = tern.kv.get("seenInitialized") == true
+	local fresh: { any } = {}
+	for _, n in ipairs(notes) do
+		local id = tostring(n.threadId or "")
+		if id ~= "" then
+			local updated = tonumber(n.updatedAt) or 0
+			local previous = tonumber(seen[id])
+			if initialized and (previous == nil or updated > previous) then
+				table.insert(fresh, n)
+			end
+			seen[id] = updated
+		end
+	end
+	local count = 0
+	for _ in pairs(seen) do
+		count = count + 1
+	end
+	if count > SEEN_LIMIT then
+		local rows: { any } = {}
+		for id, updated in pairs(seen) do
+			table.insert(rows, { id = id, updated = tonumber(updated) or 0 })
+		end
+		table.sort(rows, function(a, b)
+			return (a.updated or 0) > (b.updated or 0)
+		end)
+		local trimmed: any = {}
+		for i = 1, math.min(#rows, SEEN_LIMIT) do
+			trimmed[rows[i].id] = rows[i].updated
+		end
+		seen = trimmed
+	end
+	set_kv("seenThreads", seen)
+	if not initialized then
+		set_kv("seenInitialized", true)
+		return
+	end
+	if #fresh == 0 then
+		return
+	end
+	local bind = tern.kv.get("bind")
+	if type(bind) ~= "table" or bind.enabled ~= true or bind.targetPane == nil or bind.missing == true then
+		return
+	end
+	local queue = table_value("pendingTriggers")
+	for _, n in ipairs(fresh) do
+		local entry = {
+			threadId = tostring(n.threadId or ""),
+			repo = tostring(n.repo or ""),
+			number = n.number,
+			title = tostring(n.title or ""),
+			kind = tostring(n.kind or ""),
+			reason = tostring(n.reason or ""),
+			url = tostring(n.url or ""),
+			updatedAt = tonumber(n.updatedAt) or 0,
+			latestComment = n.latestComment,
+		}
+		local replaced = false
+		for i, q in ipairs(queue) do
+			if tostring(q.threadId or "") == entry.threadId then
+				queue[i] = entry
+				replaced = true
+				break
+			end
+		end
+		if not replaced then
+			table.insert(queue, entry)
+		end
+	end
+	while #queue > TRIGGER_LIMIT do
+		table.remove(queue, 1)
+	end
+	set_kv("pendingTriggers", queue)
+end
+
 local marking: { [string]: boolean } = {}
 local function mark_read(thread_id: string)
 	if thread_id == "" or marking[thread_id] then
@@ -534,6 +628,7 @@ poll = function()
 				login = user
 				tern.kv.set("login", user)
 				augment_notes(notes, function(classified)
+					note_threads(classified)
 					fetch_search(user, classified)
 				end)
 			end
@@ -604,6 +699,58 @@ tern.on("widget_action", function(ev)
 		return true
 	end
 	return nil
+end)
+
+-- The window half asks the host half to poll, mark read, and claim queued
+-- triggers. The host half is the only writer of the notification queue.
+tern.on("message", function(ev, _cx)
+	local data = ev.data
+	if type(data) ~= "table" then
+		return { ok = false, error = "unknown message" }
+	end
+	if data.op == "refresh" then
+		poll()
+		return { ok = true }
+	end
+	if data.op == "read" then
+		mark_read(tostring(data.threadId or ""))
+		return { ok = true }
+	end
+	if data.op == "claim" then
+		local queue = table_value("pendingTriggers")
+		if #queue == 0 then
+			return { ok = true }
+		end
+		local item = table.remove(queue, 1)
+		set_kv("pendingTriggers", queue)
+		return { ok = true, item = item }
+	end
+	if data.op == "requeue" then
+		local item = data.item
+		if type(item) == "table" then
+			local queue = table_value("pendingTriggers")
+			local duplicate = false
+			for _, q in ipairs(queue) do
+				if tostring(q.threadId or "") == tostring(item.threadId or "") and tostring(q.updatedAt or "") == tostring(item.updatedAt or "") then
+					duplicate = true
+					break
+				end
+			end
+			if not duplicate then
+				table.insert(queue, 1, item)
+				while #queue > TRIGGER_LIMIT do
+					table.remove(queue)
+				end
+				set_kv("pendingTriggers", queue)
+			end
+		end
+		return { ok = true }
+	end
+	if data.op == "clear_triggers" then
+		set_kv("pendingTriggers", {})
+		return { ok = true }
+	end
+	return { ok = false, error = "unknown op" }
 end)
 
 poll()
