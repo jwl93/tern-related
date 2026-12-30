@@ -1,7 +1,7 @@
 schema = 1
 id = "skill-market"
 name = "技能市场"
-version = "0.2.1"
+version = "0.2.2"
 description = "浏览 jwl93 技能库，查看、安装、更新与卸载 agent 技能。"
 icon = "sparkle"
 host = "host.luau"
