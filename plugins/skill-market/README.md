@@ -1,6 +1,6 @@
 # 技能市场（skill-market）
 
-从自维护的 GitHub 技能库 [`jwl93/skills`](https://github.com/jwl93/skills) 浏览、搜索、安装、更新和卸载 agent 技能。目录目前收录飞书官方 [`larksuite/cli`](https://github.com/larksuite/cli) 的 25 个技能和 5 个 Blender 3D 建模技能，不再依赖第三方 SkillHub。
+从自维护的 GitHub 技能库 [`jwl93/skills`](https://github.com/jwl93/skills) 浏览、搜索、安装、更新和卸载 agent 技能。目录目前收录飞书官方 [`larksuite/cli`](https://github.com/larksuite/cli) 的 25 个技能、Obsidian 官方的 7 个技能，以及 5 个 Blender 3D 建模技能，不再依赖第三方 SkillHub。
 
 ## 功能
 
