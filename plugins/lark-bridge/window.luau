@@ -661,38 +661,88 @@ local function extract_image_blocks(text: string): (string, { string })
 	return trim(table.concat(kept, "\n")), images
 end
 
--- Tern's wait text may be truncated for long replies (and fenced code blocks may
--- be emptied). The transcript keeps the full assistant text, so prefer it.
-local function full_reply_text(cx: any, pane: number, wait_text: string): string
-	local best = wait_text
-	local ok, messages = pcall(function()
-		return cx.agents:transcript(pane, { last = 12 })
-	end)
-	if ok and type(messages) == "table" then
-		for i = #messages, 1, -1 do
-			local m = messages[i]
-			if type(m) == "table" and tostring(m.role or "") == "assistant" then
-				local t = tostring(m.text or "")
-				if #t == 0 then
-					break
-				end
-				local cut = t:find("\n·\n", 1, true)
-				while cut ~= nil do
-					local tail = string.sub(t, cut + 1)
-					if string.find(tail, "tok this turn", 1, true) ~= nil then
-						t = string.sub(t, 1, cut - 1)
-						break
+-- Tern's wait text is truncated (~1.4 KB) and fenced code blocks may be emptied.
+-- The structured transcript returns `text = ""` for omp assistant rows, so the only
+-- complete copy is the omp session jsonl on disk: read its tail and take the last
+-- assistant message with text blocks. Falls back to the wait text on any failure.
+local function strip_turn_footer(t: string): string
+	local cut = t:find("\n·\n", 1, true)
+	while cut ~= nil do
+		local tail = string.sub(t, cut + 1)
+		if string.find(tail, "tok this turn", 1, true) ~= nil then
+			return string.sub(t, 1, cut - 1)
+		end
+		cut = t:find("\n·\n", cut + 1, true)
+	end
+	return t
+end
+
+local function parse_session_tail(tail: string): string
+	local lines: { string } = {}
+	for ln in string.gmatch(tail, "[^\n]+") do
+		table.insert(lines, ln)
+	end
+	for i = #lines, 1, -1 do
+		local ok, rec = pcall(tern.json.decode, lines[i])
+		if ok and type(rec) == "table" then
+			local msg = rec.message
+			if type(msg) == "table" and tostring(msg.role or "") == "assistant" and type(msg.content) == "table" then
+				local parts: { string } = {}
+				for _, b in ipairs(msg.content) do
+					if type(b) == "table" and tostring(b.type or "") == "text" then
+						local s = tostring(b.text or "")
+						if s ~= "" then
+							table.insert(parts, s)
+						end
 					end
-					cut = t:find("\n·\n", cut + 1, true)
 				end
-				if #t > #best then
-					best = t
+				if #parts > 0 then
+					return strip_turn_footer(table.concat(parts, "\n\n"))
 				end
-				break
 			end
 		end
 	end
-	return best
+	return ""
+end
+
+local function session_reply_text(cx: any, pane: number, wait_text: string, cb: (string) -> ())
+	local path = ""
+	for _, a in ipairs(list_agents(cx)) do
+		if tonumber(a.pane) == pane then
+			path = tostring(a.omp_session_file or "")
+			break
+		end
+	end
+	if path == "" then
+		cb(wait_text)
+		return
+	end
+	local function attempt(n: number)
+		local ok = pcall(function()
+			return tern.process.run({ "tail", "-c", "1048576", path }, { timeout_ms = 2000 }, function(res)
+				local text = ""
+				if type(res) == "table" and tostring(res.status) == "0" then
+					text = parse_session_tail(tostring(res.stdout or ""))
+				end
+				if text == "" and n < 4 then
+					tern.timer(150, function()
+						attempt(n + 1)
+					end)
+					return
+				end
+				if #text < #wait_text then
+					text = wait_text
+				end
+				tern.log.warn("lark-bridge: reply text wait_bytes=" .. tostring(#wait_text)
+					.. " session_bytes=" .. tostring(#text) .. " attempts=" .. tostring(n))
+				cb(text)
+			end)
+		end)
+		if not ok then
+			cb(wait_text)
+		end
+	end
+	attempt(1)
 end
 
 -- "agent_wait 超时" is not a failure: the omp session is still working.
@@ -923,7 +973,9 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 					}, nil)
 				end,
 				function(done_cx, text)
-					send_reply_and_ack(done_cx, item, full_reply_text(done_cx, agent.pane, text))
+					session_reply_text(done_cx, agent.pane, text, function(full)
+						send_reply_and_ack(done_cx, item, full)
+					end)
 				end,
 				function(done_cx, err)
 					send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(err, 240))
@@ -985,7 +1037,9 @@ local function wait_and_reply(cx: any, item: any, pane: number, chat_id: string)
 		end,
 		function(done_cx, text)
 			map_session_now(done_cx, pane, chat_id)
-			send_reply_and_ack(done_cx, item, full_reply_text(done_cx, pane, text))
+			session_reply_text(done_cx, pane, text, function(full)
+				send_reply_and_ack(done_cx, item, full)
+			end)
 		end,
 		function(done_cx, err)
 			map_session_now(done_cx, pane, chat_id)
