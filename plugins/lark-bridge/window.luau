@@ -760,20 +760,14 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 		end
 	end
 	local steps: { any } = {}
+	tern.log.warn("lark-bridge: reply built body_len=" .. tostring(#body) .. " raw_len=" .. tostring(#raw) .. " card=" .. tostring(card ~= nil) .. " file=" .. tostring(file ~= nil) .. " images=" .. tostring(#images))
+	-- Every media reply goes out as ONE op: the host sends the text, uploads and
+	-- sends the media inside a single window->host call. Chained ops (second
+	-- `hosts:send` from the previous op's callback) were silently dropped.
 	if file ~= nil then
-		if body ~= "" then
-			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
-			table.insert(steps, { file = file, text = body, noTextFallback = true })
-		else
-			table.insert(steps, { file = file, text = body })
-		end
+		table.insert(steps, { file = file, text = body, combined = true, noTextFallback = true })
 	elseif card ~= nil then
-		if body ~= "" then
-			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
-			table.insert(steps, { card = card, text = body, noTextFallback = true })
-		else
-			table.insert(steps, { card = card, text = body })
-		end
+		table.insert(steps, { card = card, text = body, combined = true, noTextFallback = true })
 	elseif #images > 0 then
 		-- One combined op: the host half sends the text, uploads and sends every
 		-- image, all inside a single window->host call. Sequential ops chained

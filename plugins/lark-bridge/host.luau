@@ -1300,7 +1300,27 @@ local function run_reply(ev: any, data: any)
 				table.insert(image_refs, s)
 			end
 		end
+		-- Some bridges hand arrays over as keyed objects (`{"1": path}`): fall back
+		-- to a sorted key walk when ipairs finds nothing.
+		if #image_refs == 0 then
+			local keys: { any } = {}
+			for k in pairs(data.images) do
+				table.insert(keys, k)
+			end
+			table.sort(keys, function(a, b)
+				return tostring(a) < tostring(b)
+			end)
+			for _, k in ipairs(keys) do
+				local s = trim(data.images[k])
+				if s ~= "" then
+					table.insert(image_refs, s)
+				end
+			end
+		end
 	end
+	tern.log.warn("lark-bridge: reply op combined=" .. tostring(combined) .. " images_n=" .. tostring(#image_refs)
+		.. " images_type=" .. type(data.images) .. " text_len=" .. tostring(#text)
+		.. " card=" .. tostring(data.card ~= nil) .. " file=" .. tostring(data.file ~= nil))
 	local single_image = trim(data.image or "")
 	if single_image ~= "" then
 		table.insert(image_refs, single_image)
@@ -1441,12 +1461,13 @@ local function run_reply(ev: any, data: any)
 			cb("")
 		end
 	end
-	local function add_image_stage(ref: string)
+	local function add_image_stage(ref: string, n: number?)
 		local sfx = "-s" .. tostring(#stages + 1)
 		table.insert(stages, {
 			kind = "image",
 			prepare = function(cb: (any) -> ())
 				upload_media("images", ref, '{"image_type":"message"}', function(key: string)
+					tern.log.warn("lark-bridge: image stage " .. tostring(n or 0) .. " " .. clip(ref, 120) .. " -> " .. (key == "" and "FAIL" or clip(key, 80)))
 					if key == "" then
 						cb({ { kind = "text", argv = build_argv({ "--text", "（图片上传失败：" .. clip(ref, 120) .. "）" }, sfx) } })
 						return
@@ -1513,8 +1534,8 @@ local function run_reply(ev: any, data: any)
 		elseif media_kind == "file" then
 			add_file_stage(file_ref)
 		else
-			for _, ref in ipairs(image_refs) do
-				add_image_stage(ref)
+			for i, ref in ipairs(image_refs) do
+				add_image_stage(ref, i)
 			end
 		end
 	end
