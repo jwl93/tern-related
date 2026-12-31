@@ -969,6 +969,7 @@ local function run_reply(ev: any, data: any)
 	local messageId = tostring(data.messageId or "")
 	local text = trim(data.text or "")
 	local card = data.card
+	local file_ref = trim(data.file or "")
 	local card_json = ""
 	if card ~= nil then
 		if type(card) == "string" then
@@ -980,7 +981,7 @@ local function run_reply(ev: any, data: any)
 			end
 		end
 	end
-	if messageId == "" or (text == "" and card_json == "") then
+	if messageId == "" or (text == "" and card_json == "" and file_ref == "") then
 		ev:reply({ ok = false, error = "缺少 messageId 或回复内容" })
 		return
 	end
@@ -1001,22 +1002,6 @@ local function run_reply(ev: any, data: any)
 		return argv
 	end
 	local attempts: { any } = {}
-	if card_json ~= "" then
-		table.insert(attempts, {
-			kind = "card",
-			argv = build_argv({ "--msg-type", "interactive", "--content", "-" }),
-			stdin = card_json,
-		})
-		if content ~= "" then
-			table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
-		else
-			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
-		end
-	else
-		table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-		table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
-	end
 	local settled = false
 	local attempt_index = 0
 	local attempt = "markdown"
@@ -1073,7 +1058,7 @@ local function run_reply(ev: any, data: any)
 				ok = true,
 				at = now,
 				messageId = messageId,
-				text = clip(content ~= "" and content or card_json, 200),
+				text = clip(content ~= "" and content or (file_ref ~= "" and file_ref or card_json), 200),
 				format = attempt,
 			}
 		else
@@ -1110,7 +1095,89 @@ local function run_reply(ev: any, data: any)
 			finish(nil, result)
 		end
 	end
-	run_attempt(1)
+	local function build_attempts(file_key: string?)
+		attempts = {}
+		if file_key ~= nil and file_key ~= "" then
+			table.insert(attempts, { kind = "file", argv = build_argv({ "--file", file_key }) })
+			if content ~= "" then
+				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+			end
+			local fallback = content
+			if fallback == "" then
+				fallback = "（文件发送失败：" .. clip(file_ref, 120) .. "）"
+			end
+			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", fallback }) })
+		elseif card_json ~= "" then
+			table.insert(attempts, {
+				kind = "card",
+				argv = build_argv({ "--msg-type", "interactive", "--content", "-" }),
+				stdin = card_json,
+			})
+			if content ~= "" then
+				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
+			else
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
+			end
+		else
+			table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
+		end
+		run_attempt(1)
+	end
+	if file_ref ~= "" and string.sub(file_ref, 1, 5) ~= "file_" then
+		local name = file_ref
+		local base = string.match(file_ref, "([^/\\]+)$")
+		if base ~= nil and base ~= "" then
+			name = base
+		end
+		local encoded_ok, encoded = pcall(tern.json.encode, { file_type = "stream", file_name = name })
+		local upload_body = '{"file_type":"stream"}'
+		if encoded_ok and type(encoded) == "string" then
+			upload_body = encoded
+		end
+		local upload_argv = {
+			lark_bin(),
+			"im",
+			"files",
+			"create",
+			"--data",
+			upload_body,
+			"--file",
+			file_ref,
+			"--as",
+			"bot",
+		}
+		local upload_started, upload_result = pcall(tern.process.run, upload_argv, { timeout_ms = 60000 }, function(result)
+			local parsed = nil
+			if type(result) == "table" then
+				parsed = parse_json_line(result.stdout or "")
+				if parsed == nil then
+					parsed = parse_json_line(result.stderr or "")
+				end
+			end
+			local file_key = ""
+			if type(parsed) == "table" and type(parsed.data) == "table" then
+				file_key = tostring(parsed.data.file_key or "")
+			end
+			if file_key == "" then
+				if content == "" then
+					content = "（文件上传失败：" .. clip(file_ref, 120) .. "）"
+				end
+				build_attempts(nil)
+				return
+			end
+			build_attempts(file_key)
+		end)
+		if not upload_started then
+			if content == "" then
+				content = "（文件上传失败：" .. tostring(upload_result) .. "）"
+			end
+			build_attempts(nil)
+		end
+		return
+	end
+	build_attempts(file_ref ~= "" and file_ref or nil)
 end
 
 -- Card action callbacks -----------------------------------------------------

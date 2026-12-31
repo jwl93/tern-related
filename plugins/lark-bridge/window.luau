@@ -484,6 +484,7 @@ local function build_prompt(item: any, chat: any): string
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
 		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（header/elements/button url 等），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送。",
+		"也可用 ```file 围栏写一个本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx，桥接会上传并作为文件消息发送，围栏外文本仍以 Markdown 发送。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
 	return table.concat(lines, "\n")
@@ -509,12 +510,42 @@ local function extract_card_block(text: string): (string, string?)
 	return rest, body
 end
 
+local function extract_file_block(text: string): (string, string?)
+	local start_pos, body_start = string.find(text, "```file[^\n]*\n")
+	if start_pos == nil then
+		return text, nil
+	end
+	local close_pos = string.find(text, "\n```", body_start, true)
+	if close_pos == nil then
+		return text, nil
+	end
+	local body = trim(string.sub(text, body_start, close_pos - 1))
+	if body == "" or string.find(body, "\n", 1, true) ~= nil then
+		return text, nil
+	end
+	local rest = trim(string.sub(text, 1, start_pos - 1) .. "\n" .. string.sub(text, close_pos + 4))
+	return rest, body
+end
+
 local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 	local message_id = tostring(item.messageId or "")
 	local raw = trim(reply_text)
 	local body, card = extract_card_block(raw)
+	local file = nil
+	if card == nil then
+		local rest, file_value = extract_file_block(body)
+		if file_value ~= nil then
+			body = rest
+			file = file_value
+		end
+	end
 	local steps: { any } = {}
-	if card ~= nil then
+	if file ~= nil then
+		if body ~= "" then
+			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
+		end
+		table.insert(steps, { file = file, text = body })
+	elseif card ~= nil then
 		if body ~= "" then
 			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
 		end
@@ -552,6 +583,9 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 		local payload: any = { op = "reply", messageId = message_id, text = tostring(step.text or "") }
 		if step.card ~= nil then
 			payload.card = step.card
+		end
+		if step.file ~= nil then
+			payload.file = step.file
 		end
 		send_host(use_cx, payload, function(answer, err, cx2)
 			local next_cx = cx2 or use_cx

@@ -45,7 +45,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `omp-thinking` | 左侧「思考」面板，流式展示思考过程 |
 | `quote-watch` | A股 / 港股 / 美股自选行情小组件 |
 | `remote-servers` | SSH 远端服务器管理与绑定 omp 面板 |
-| `lark-bridge` | 飞书（Lark）会话桥接：lark-cli 机器人消息 ↔ omp 会话（默认自动会话模式：每个飞书聊天独立创建/复用 omp 会话；可切固定会话模式）；最终回复以 Markdown 富文本（飞书 post）或交互卡片发回，卡片回调（card.action.trigger）输入值 echo |
+| `lark-bridge` | 飞书（Lark）会话桥接：lark-cli 机器人消息 ↔ omp 会话（默认自动会话模式：每个飞书聊天独立创建/复用 omp 会话；可切固定会话模式）；最终回复以 Markdown 富文本（飞书 post）、交互卡片或文件消息发回，卡片回调（card.action.trigger）输入值 echo |
 
 安装后在 Tern 的命令面板执行 **Reload plugins**（或重启 Tern）生效；需要 Python 3 的插件见各自 README 的 Requirements。
 
@@ -62,7 +62,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/<id>
 | `plugins/file-open/` | 默认打开文件时在新标签页打开，不覆盖当前标签页 |
 | `plugins/omp-commands/` | 左侧停靠栏「执行命令」面板（可点击标题栏收起，位于思考面板下方）：显示当前 omp 会话最近 10 条执行命令（最新在上，带开始时间、耗时与所属任务标签）；若会话有 todo 任务清单，顶部显示各阶段/任务进度（完成、进行中、待办）；停靠栏占独立列，不遮挡分屏内容，文件标签页自动隐藏；占满剩余高度，底部握柄可拖拽调整高度（双击恢复默认） |
 | `plugins/omp-bindings/` | OMP 会话订阅管理小组件（底栏 `绑定 N`）与可展开的「OMP 会话绑定配置」页面：按会话汇总并管理 GitHub 自动解读、SSH 终端配对、飞书桥接（自动/固定模式，自动模式下显示聊天会话并可解除关联）、微信 ClawBot 桥接等全部绑定能力；配置页面支持绑定/改绑/暂停/开启/解绑 GitHub 与飞书、模式切换、选择 SSH 终端配对/更换/聚焦/解除、绑定飞书聊天、失效绑定清理与操作结果提示 |
-| `plugins/lark-bridge/` | 飞书（Lark）会话桥接：通过本机 `lark-cli` 订阅机器人消息，默认自动会话模式为每个飞书聊天创建/复用独立 omp 会话（任意位置给机器人发消息都会处理，可切固定会话模式），并把 omp 最终回复以 Markdown 富文本（飞书 post）或交互卡片（interactive）发回（失败按格式回退），另订阅 card.action.trigger 回调把卡片输入值 echo 回原消息；内置机器人 App ID / Secret 配置流程，底栏小组件显示模式/监听/聊天会话/队列状态并支持管理 |
+| `plugins/lark-bridge/` | 飞书（Lark）会话桥接：通过本机 `lark-cli` 订阅机器人消息，默认自动会话模式为每个飞书聊天创建/复用独立 omp 会话（任意位置给机器人发消息都会处理，可切固定会话模式），并把 omp 最终回复以 Markdown 富文本（飞书 post）、交互卡片（interactive）或文件消息发回（失败按格式回退），另订阅 card.action.trigger 回调把卡片输入值 echo 回原消息；内置机器人 App ID / Secret 配置流程，底栏小组件显示模式/监听/聊天会话/队列状态并支持管理 |
 | `plugins/omp-new-session/` | 聚焦 omp 输入框时在发送按钮旁显示「新会话」按钮；点击后用 `omp --fork` 分叉当前会话到新的 omp 标签页并发送当前草稿（新会话继承原上下文），清空原草稿，不影响当前会话 |
 | `plugins/omp-sessions/` | 标签栏左侧「↺ 历史」入口：弹窗列出最近的 omp 会话（标题、项目、时间），点击已关闭的会话在新标签页用 `omp --resume` 恢复，已打开的会话直接切换；Esc 或点击外部关闭 |
 | `plugins/omp-thinking/` | 左侧停靠栏「思考」面板（位于多智能体面板下方、执行命令面板上方，可点击标题栏折叠）：按最新在前倒序显示聚焦 omp 会话本轮最近 4 段思考过程（流式，带开始时间与耗时）；聊天流里隐藏思考块；底部握柄可拖拽调整高度（双击恢复默认） |
