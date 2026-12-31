@@ -483,7 +483,7 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
-		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息：正文照常写 Markdown，并在正文后另起一行写 @@lark-card@@<飞书交互卡片 JSON>@@/lark-card@@（卡片 JSON 必须是单行纯文本，**不要**放进反引号代码块/围栏，标记外不要加反引号；卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息（推荐方式，卡片较大时必须用）：先用 write 工具把卡片 JSON 写入本地文件（如 /tmp/lark-card.json，单行/格式化 JSON 均可，文件内只有该 JSON），再在回复正文后另起一行写 @@lark-card-file@@/tmp/lark-card.json@@/lark-card-file@@；小的卡片也可以直接在正文后另起一行写 @@lark-card@@<单行卡片 JSON>@@/lark-card@@（**不要**放进反引号代码块/围栏，标记外不要加反引号；回复文本可能丢失代码块内容或截断）。卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
 		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。不要在正文其他位置复述标记字符串本身。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
@@ -519,7 +519,12 @@ local function extract_card_block(text: string): (string, string?)
 		search_from = m_end + 1
 	end
 	if saw_marker then
-		pcall(tern.log.warn, "lark-bridge: @@lark-card@@ marker found but no {..} body between markers; leaving text as-is")
+		local m_start, m_end = string.find(text, "@@lark-card@@", 1, true)
+		local c_start = m_end ~= nil and string.find(text, "@@/lark-card@@", m_end + 1, true) or nil
+		local head = m_end ~= nil and string.sub(text, m_end + 1, m_end + 24) or ""
+		local tail = c_start ~= nil and string.sub(text, math.max(1, c_start - 24), c_start - 1) or ""
+		local blen = (m_end ~= nil and c_start ~= nil) and #trim(string.sub(text, m_end + 1, c_start - 1)) or -1
+		pcall(tern.log.warn, "lark-bridge: card marker unusable len=" .. tostring(#text) .. " body=" .. tostring(blen) .. " head=[" .. head .. "] tail=[" .. tail .. "]; leaving text as-is")
 	end
 	local start_pos, body_start = string.find(text, "```card[^\n]*\n")
 	if start_pos == nil then
@@ -536,6 +541,38 @@ local function extract_card_block(text: string): (string, string?)
 	end
 	local rest = trim(string.sub(text, 1, start_pos - 1) .. "\n" .. string.sub(text, close_pos + 4))
 	return rest, body
+end
+
+-- Card JSON stored in a local file: keeps the reply text short (Tern's
+-- assistant text may drop or truncate long/inline blocks).
+local function extract_card_file_block(text: string): (string, string?)
+	local search_from = 1
+	while true do
+		local m_start, m_end = string.find(text, "@@lark-card-file@@", search_from, true)
+		if m_start == nil then
+			break
+		end
+		local c_start, c_end = string.find(text, "@@/lark-card-file@@", m_end + 1, true)
+		if c_start == nil then
+			break
+		end
+		local path = trim(string.sub(text, m_end + 1, c_start - 1))
+		if path ~= "" and string.find(path, "\n", 1, true) == nil then
+			local ok, content = pcall(tern.fs.read, path)
+			if ok and type(content) == "string" then
+				local body = trim(content)
+				if #body > 1 and string.sub(body, 1, 1) == "{" and string.sub(body, #body) == "}" then
+					local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card-file@@"))
+					return rest, body
+				end
+				pcall(tern.log.warn, "lark-bridge: card file " .. path .. " is not a {..} JSON (" .. tostring(#body) .. " bytes)")
+			else
+				pcall(tern.log.warn, "lark-bridge: cannot read card file " .. path)
+			end
+		end
+		search_from = m_end + 1
+	end
+	return text, nil
 end
 
 local function extract_file_block(text: string): (string, string?)
@@ -578,6 +615,13 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 	local message_id = tostring(item.messageId or "")
 	local raw = trim(reply_text)
 	local body, card = extract_card_block(raw)
+	if card == nil then
+		local rest, card_from_file = extract_card_file_block(body)
+		if card_from_file ~= nil then
+			body = rest
+			card = card_from_file
+		end
+	end
 	local file = nil
 	if card == nil then
 		local rest, file_value = extract_file_block(body)
