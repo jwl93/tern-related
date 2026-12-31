@@ -1272,6 +1272,8 @@ local function run_reply(ev: any, data: any)
 	local text = trim(data.text or "")
 	local card = data.card
 	local file_ref = trim(data.file or "")
+	local image_ref = trim(data.image or "")
+	local step_key = trim(data.stepKey or "")
 	local no_text_fallback = data.noTextFallback == true
 	local card_json = ""
 	if card ~= nil then
@@ -1284,7 +1286,7 @@ local function run_reply(ev: any, data: any)
 			end
 		end
 	end
-	if messageId == "" or (text == "" and card_json == "" and file_ref == "") then
+	if messageId == "" or (text == "" and card_json == "" and file_ref == "" and image_ref == "") then
 		ev:reply({ ok = false, error = "缺少 messageId 或回复内容" })
 		return
 	end
@@ -1310,6 +1312,18 @@ local function run_reply(ev: any, data: any)
 		end
 		for _, v in ipairs(extra) do
 			table.insert(argv, v)
+		end
+		-- Feishu-side dedupe: a retried step (timeout/network) never posts the same
+		-- text/file/image twice. Key = "<messageId>#<stepIndex>", at most 50 chars.
+		if step_key ~= "" then
+			local key = string.gsub(step_key, "[^%w_%-:%.]", "_")
+			if #key > 50 then
+				key = string.sub(key, 1, 50)
+			end
+			if key ~= "" then
+				table.insert(argv, "--idempotency-key")
+				table.insert(argv, key)
+			end
 		end
 		table.insert(argv, "--as")
 		table.insert(argv, "bot")
@@ -1414,9 +1428,19 @@ local function run_reply(ev: any, data: any)
 			finish(nil, result)
 		end
 	end
-	local function build_attempts(file_key: string?)
+	local function build_attempts(file_key: string?, image_key: string?)
 		attempts = {}
-		if file_key ~= nil and file_key ~= "" then
+		if image_key ~= nil and image_key ~= "" then
+			table.insert(attempts, { kind = "image", argv = build_argv({ "--image", image_key }) })
+			if no_text_fallback then
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（图片消息发送失败）" }) })
+			elseif content ~= "" then
+				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
+			else
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（图片发送失败：" .. clip(image_ref, 120) .. "）" }) })
+			end
+		elseif file_key ~= nil and file_key ~= "" then
 			table.insert(attempts, { kind = "file", argv = build_argv({ "--file", file_key }) })
 			if no_text_fallback then
 				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（文件消息发送失败）" }) })
@@ -1449,6 +1473,54 @@ local function run_reply(ev: any, data: any)
 			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
 		end
 		run_attempt(1)
+	end
+	if image_ref ~= "" then
+		-- Image key or URL: send directly. Local path: upload to Feishu first (img_key).
+		if string.sub(image_ref, 1, 4) == "img_" or string.sub(image_ref, 1, 4) == "http" then
+			build_attempts(nil, image_ref)
+			return
+		end
+		local image_argv = {
+			lark_bin(),
+			"im",
+			"images",
+			"create",
+			"--data",
+			'{"image_type":"message"}',
+			"--file",
+			image_ref,
+			"--as",
+			"bot",
+		}
+		local started, started_result = pcall(tern.process.run, image_argv, { timeout_ms = 60000 }, function(result)
+			local parsed = nil
+			if type(result) == "table" then
+				parsed = parse_json_line(result.stdout or "")
+				if parsed == nil then
+					parsed = parse_json_line(result.stderr or "")
+				end
+			end
+			local image_key = ""
+			if type(parsed) == "table" and type(parsed.data) == "table" then
+				image_key = tostring(parsed.data.image_key or "")
+			end
+			if image_key == "" then
+				tern.log.warn("lark-bridge: image upload failed: " .. clip(tostring(result and result.stdout or "") .. tostring(result and result.stderr or ""), 300))
+				if no_text_fallback or content == "" then
+					content = "（图片上传失败：" .. clip(image_ref, 120) .. "）"
+				end
+				build_attempts(nil)
+				return
+			end
+			build_attempts(nil, image_key)
+		end)
+		if not started then
+			if no_text_fallback or content == "" then
+				content = "（图片上传失败：" .. tostring(started_result) .. "）"
+			end
+			build_attempts(nil)
+		end
+		return
 	end
 	if file_ref ~= "" and string.sub(file_ref, 1, 5) ~= "file_" then
 		local name = file_ref
@@ -1486,7 +1558,10 @@ local function run_reply(ev: any, data: any)
 				file_key = tostring(parsed.data.file_key or "")
 			end
 			if file_key == "" then
-				if content == "" then
+				tern.log.warn("lark-bridge: file upload failed: " .. clip(tostring(result and result.stdout or "") .. tostring(result and result.stderr or ""), 300))
+				-- When the text step was already sent, never resend the whole body here
+				-- (no_text_fallback): send a short notice instead of duplicating the reply.
+				if no_text_fallback or content == "" then
 					content = "（文件上传失败：" .. clip(file_ref, 120) .. "）"
 				end
 				build_attempts(nil)
@@ -1495,7 +1570,7 @@ local function run_reply(ev: any, data: any)
 			build_attempts(file_key)
 		end)
 		if not upload_started then
-			if content == "" then
+			if no_text_fallback or content == "" then
 				content = "（文件上传失败：" .. tostring(upload_result) .. "）"
 			end
 			build_attempts(nil)
