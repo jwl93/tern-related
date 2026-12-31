@@ -476,13 +476,16 @@ local function build_prompt(item: any, chat: any): string
 	local chat_type = tostring(chat.chatType or item.chatType or "")
 	local sender = tostring(item.senderId or "")
 	local lines = {
-		"你正在通过 Tern 的飞书桥接接收一条飞书消息。",
+		item.kind == "card_action"
+			and "你正在通过 Tern 的飞书桥接收到一条来自飞书交互卡片回调的消息（用户在卡片上做了选择/提交）。"
+			or "你正在通过 Tern 的飞书桥接接收一条飞书消息。",
 		"聊天：" .. chat_id .. "（" .. chat_type .. "）",
 		"发送者：" .. sender,
 		"消息内容：",
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
+		"如需向用户确认（是/否、选项、数字、简短输入），不用等用户打字：可在回复中附一张确认卡片（form + select_static/input/button，用户提交后表单值会回传）；用户提交后你的会话会收到一条以「[卡片交互]」开头的消息，按它继续即可，不要在终端用交互式提问等用户输入。",
 		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息（推荐方式，卡片较大时必须用）：先用 write 工具把卡片 JSON 写入本地文件（如 /tmp/lark-card.json，单行/格式化 JSON 均可，文件内只有该 JSON），**回复的第一行**写 @@lark-card-file@@/tmp/lark-card.json@@/lark-card-file@@（放第一行，避免回复文本被截断），之后再写正文；小的卡片也可以直接在正文后另起一行写 @@lark-card@@<单行卡片 JSON>@@/lark-card@@（**不要**放进反引号代码块/围栏，标记外不要加反引号；回复文本可能丢失代码块内容或截断）。卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
 		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。不要在正文其他位置复述标记字符串本身。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",

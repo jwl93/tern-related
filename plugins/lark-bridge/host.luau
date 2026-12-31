@@ -1508,6 +1508,66 @@ local function card_input_value(ev: any): string
 	return ""
 end
 
+-- An interactive card callback can continue the chat: enqueue a normal pending
+-- item so the omp session sees it as a user message ("[卡片交互] <value>").
+local function enqueue_card_action(ev: any, text: string): any
+	local stats = get_stats()
+	local chat_id = tostring(ev.chat_id or "")
+	local message_id = tostring(ev.message_id or "")
+	if chat_id == "" or message_id == "" or text == "" then
+		return { ok = true, ignored = true, reason = "incomplete" }
+	end
+	if is_paused() then
+		stats.ignoredCount = stats.ignoredCount + 1
+		write_table("stats", stats)
+		return { ok = true, ignored = true, reason = "paused" }
+	end
+	local mode = get_mode()
+	if mode == "bound" then
+		local bind = tern.kv.get("bind")
+		local chat = tern.kv.get("chat")
+		local bound_chat = type(chat) == "table" and tostring(chat.chatId or "") == chat_id
+		local active = type(bind) == "table" and bind.enabled == true and bind.missing ~= true
+		if not bound_chat or not active then
+			stats.ignoredCount = stats.ignoredCount + 1
+			write_table("stats", stats)
+			return { ok = true, ignored = true, reason = "unbound" }
+		end
+	end
+	local pending = tern.kv.get("pending")
+	if type(pending) ~= "table" then
+		pending = {}
+	end
+	local chat_type = "p2p"
+	local chat = tern.kv.get("chat")
+	if type(chat) == "table" and tostring(chat.chatId or "") == chat_id then
+		chat_type = tostring(chat.chatType or "p2p")
+	end
+	local item = {
+		messageId = message_id,
+		chatId = chat_id,
+		chatType = chat_type,
+		senderId = tostring(ev.operator_id or ""),
+		text = clip(text, 6000),
+		receivedAt = now_ms(),
+		kind = "card_action",
+		eventId = tostring(ev.event_id or ""),
+	}
+	table.insert(pending, item)
+	while #pending > MAX_PENDING do
+		table.remove(pending, 1)
+		stats.droppedCount = stats.droppedCount + 1
+	end
+	write_table("pending", pending)
+	stats.inboundCount = stats.inboundCount + 1
+	stats.queuedCount = #pending
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, queued = true, pending = #pending }
+end
+
 local function handle_card_action(ev: any)
 	local event_id = tostring(ev.event_id or "")
 	if event_id ~= "" then
@@ -1540,6 +1600,19 @@ local function handle_card_action(ev: any)
 		lastReplyOk = "__nil__",
 		lastReplyError = "__nil__",
 	})
+	local card_text = value ~= "" and value or action_tag
+	if card_text ~= "" then
+		local enq = enqueue_card_action(ev, "[卡片交互] " .. card_text)
+		local state = "ignored"
+		if type(enq) == "table" then
+			if enq.queued then
+				state = "queued"
+			elseif enq.reason ~= nil then
+				state = tostring(enq.reason)
+			end
+		end
+		touch_card_status({ lastEnqueue = state })
+	end
 	if message_id == "" then
 		touch_card_status({ lastReplyOk = false, lastReplyError = "卡片回调缺少 message_id" })
 		return
