@@ -34,7 +34,32 @@ local function short_id(value: any): string
 	return string.sub(s, 1, 12) .. "…" .. string.sub(s, #s - 3)
 end
 
-local function lark_status_text(lark: any): string
+local function lark_bot_text(lark: any): string
+	if type(lark) ~= "table" then
+		return ""
+	end
+	local bot = lark.bot
+	if type(bot) ~= "table" then
+		return "机器人未检测"
+	end
+	if bot.configured == true then
+		if bot.available == true then
+			local app = short_id(bot.appId or "")
+			if app ~= "" then
+				return "机器人 " .. app .. " 就绪"
+			end
+			return "机器人就绪"
+		end
+		local err = tostring(bot.error or "")
+		if err ~= "" then
+			return "机器人异常：" .. clip(err, 36)
+		end
+		return "机器人未就绪"
+	end
+	return "机器人未配置"
+end
+
+local function lark_bridge_text(lark: any): string
 	if type(lark) ~= "table" or type(lark.status) ~= "table" then
 		return "未检测到 lark-bridge 状态"
 	end
@@ -53,6 +78,15 @@ local function lark_status_text(lark: any): string
 		return "监听启动中"
 	end
 	return "监听离线"
+end
+
+local function lark_status_text(lark: any): string
+	local bot_text = lark_bot_text(lark)
+	local bridge_text = lark_bridge_text(lark)
+	if bot_text ~= "" then
+		return bot_text .. " · " .. bridge_text
+	end
+	return bridge_text
 end
 
 local function state_label(value: any): string

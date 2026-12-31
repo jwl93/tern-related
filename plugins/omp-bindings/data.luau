@@ -281,6 +281,21 @@ function M.load_lark(lkv: any): any
 			lastReplyAt = tonumber(s.lastReplyAt),
 		}
 	end
+	local bot = nil
+	if type(kv.bot) == "table" then
+		local b = kv.bot
+		bot = {
+			configured = b.configured == true,
+			appId = tostring(b.appId or ""),
+			brand = tostring(b.brand or ""),
+			identity = tostring(b.identity or ""),
+			tokenStatus = tostring(b.tokenStatus or ""),
+			available = b.available == true,
+			message = tostring(b.message or ""),
+			error = tostring(b.error or ""),
+			checkedAt = tonumber(b.checkedAt),
+		}
+	end
 	return {
 		bind = bind,
 		chat = chat,
@@ -288,6 +303,7 @@ function M.load_lark(lkv: any): any
 		pendingCount = pendingCount,
 		lastChat = lastChat,
 		stats = stats,
+		bot = bot,
 	}
 end
 

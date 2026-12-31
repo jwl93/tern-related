@@ -7,6 +7,7 @@
 
 local EVENTS = "im.message.receive_v1"
 local HEARTBEAT_MS = 10000
+local BOT_REFRESH_MS = 60000
 local MAX_PENDING = 30
 local MAX_SEEN = 100
 local INFLIGHT_TTL_MS = 600000
@@ -615,6 +616,307 @@ local function heartbeat()
 	tern.timer(HEARTBEAT_MS, heartbeat)
 end
 
+-- Bot configuration ---------------------------------------------------------
+-- lark-cli owns the credentials (config.json / keychain). The plugin only asks
+-- `whoami` for non-sensitive status, passes a newly entered App Secret to
+-- `config init` through stdin (never argv, logs or kv), and clears old chat
+-- bindings when the configured app changes.
+
+local function parse_json_output(text: any): any
+	local out = trim(text)
+	if out == "" then
+		return nil
+	end
+	local ok, parsed = pcall(tern.json.decode, out)
+	if ok and type(parsed) == "table" then
+		return parsed
+	end
+	local last: any = nil
+	for line in string.gmatch(out, "[^\r\n]+") do
+		local value = parse_json_line(line)
+		if value ~= nil then
+			last = value
+		end
+	end
+	return last
+end
+
+local function bot_from_whoami(parsed: any): any
+	if type(parsed) ~= "table" then
+		return {
+			configured = false,
+			error = "无法解析 lark-cli whoami 输出",
+			checkedAt = now_ms(),
+		}
+	end
+	if parsed.ok == false then
+		local err = envelope_error(parsed)
+		if err == "" then
+			err = "lark-cli 尚未配置机器人"
+		end
+		return {
+			configured = false,
+			error = clip(err, 300),
+			checkedAt = now_ms(),
+		}
+	end
+	local appId = tostring(parsed.appId or "")
+	local available = parsed.available == true
+	local message = trim(parsed.message or "")
+	local err = ""
+	if appId == "" then
+		err = "lark-cli 配置中缺少 App ID"
+	elseif available ~= true then
+		if message == "" then
+			message = "机器人身份不可用"
+		end
+		err = message
+	end
+	return {
+		configured = appId ~= "",
+		appId = appId,
+		profile = tostring(parsed.profile or ""),
+		brand = tostring(parsed.brand or ""),
+		identity = tostring(parsed.identity or ""),
+		defaultAs = tostring(parsed.defaultAs or ""),
+		tokenStatus = tostring(parsed.tokenStatus or ""),
+		available = available,
+		message = clip(message, 240),
+		error = clip(err, 300),
+		checkedAt = now_ms(),
+	}
+end
+
+local function clear_chat_state()
+	write_table("chat", nil)
+	write_table("lastChat", nil)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+end
+
+local function refresh_bot(restart_on_change: boolean?, cb: any?)
+	local argv = { lark_bin(), "whoami" }
+	local done = false
+	local function finish(result: any, spawn_err: any)
+		if done then
+			return
+		end
+		done = true
+		local bot: any
+		if spawn_err ~= nil then
+			bot = {
+				configured = false,
+				error = clip("无法运行 lark-cli：" .. tostring(spawn_err), 300),
+				checkedAt = now_ms(),
+			}
+		elseif type(result) ~= "table" then
+			bot = {
+				configured = false,
+				error = "lark-cli whoami 没有返回结果",
+				checkedAt = now_ms(),
+			}
+		else
+			local parsed = parse_json_output(result.stdout or "")
+			if parsed == nil then
+				parsed = parse_json_output(result.stderr or "")
+			end
+			if parsed == nil then
+				local err = trim(result.stderr or result.stdout or "")
+				if err == "" then
+					err = "lark-cli whoami 失败（" .. tostring(result.status) .. "）"
+				end
+				bot = {
+					configured = false,
+					error = clip(err, 300),
+					checkedAt = now_ms(),
+				}
+			else
+				bot = bot_from_whoami(parsed)
+			end
+		end
+		local prev = tern.kv.get("bot")
+		local prev_ready = type(prev) == "table" and prev.configured == true and prev.available == true
+		local prev_app = ""
+		if type(prev) == "table" then
+			prev_app = tostring(prev.appId or "")
+		end
+		write_table("bot", bot)
+		local app_changed = prev_app ~= "" and tostring(bot.appId or "") ~= "" and prev_app ~= tostring(bot.appId or "")
+		if app_changed then
+			clear_chat_state()
+		end
+		local now_ready = bot.configured == true and bot.available == true
+		if restart_on_change and (prev_ready ~= now_ready or app_changed) then
+			restart_consumer(600)
+		end
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		if cb ~= nil then
+			cb(bot)
+		end
+	end
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = 10000 }, function(result)
+		finish(result, nil)
+	end)
+	if not ok then
+		finish(nil, err)
+	end
+end
+
+local function handle_refresh_bot(ev: any)
+	refresh_bot(false, function(bot)
+		ev:reply({ ok = true, bot = bot })
+	end)
+end
+
+local function handle_configure_bot(ev: any, data: any)
+	local appId = trim(data.appId or "")
+	local appSecret = tostring(data.appSecret or "")
+	local brand = trim(data.brand or "feishu")
+	if brand ~= "feishu" and brand ~= "lark" then
+		brand = "feishu"
+	end
+	if appId == "" then
+		ev:reply({ ok = false, error = "请填写 App ID" })
+		return
+	end
+	if appSecret == "" then
+		ev:reply({ ok = false, error = "请填写 App Secret" })
+		return
+	end
+	local prev = tern.kv.get("bot")
+	local prev_app = ""
+	if type(prev) == "table" then
+		prev_app = tostring(prev.appId or "")
+	end
+	local argv = {
+		lark_bin(),
+		"config",
+		"init",
+		"--app-id",
+		appId,
+		"--app-secret-stdin",
+		"--brand",
+		brand,
+		"--force-init",
+	}
+	local done = false
+	local function finish(result: any, spawn_err: any)
+		if done then
+			return
+		end
+		done = true
+		if spawn_err ~= nil then
+			ev:reply({ ok = false, error = clip("无法运行 lark-cli：" .. tostring(spawn_err), 400) })
+			return
+		end
+		local parsed = parse_json_output(result.stdout or "")
+		if parsed == nil then
+			parsed = parse_json_output(result.stderr or "")
+		end
+		local ok = tonumber(result.status) == 0
+		local err = ""
+		if parsed ~= nil and parsed.ok == false then
+			ok = false
+			err = envelope_error(parsed)
+		end
+		if not ok then
+			if err == "" then
+				err = trim(result.stderr or result.stdout or "")
+			end
+			if err == "" then
+				err = "lark-cli config init 失败（" .. tostring(result.status) .. "）"
+			end
+			ev:reply({ ok = false, error = clip(err, 400) })
+			return
+		end
+		local app_changed = prev_app ~= "" and prev_app ~= appId
+		if app_changed then
+			clear_chat_state()
+		end
+		write_table("bot", {
+			configured = true,
+			appId = appId,
+			brand = brand,
+			available = false,
+			tokenStatus = "checking",
+			checkedAt = now_ms(),
+		})
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		restart_consumer(300)
+		refresh_bot(false, function(bot)
+			ev:reply({
+				ok = true,
+				appId = appId,
+				brand = brand,
+				appChanged = app_changed,
+				bot = bot,
+			})
+		end)
+	end
+	-- The secret travels only through stdin; it never reaches argv, kv or logs.
+	local ok, err = pcall(tern.process.run, argv, { stdin = appSecret, timeout_ms = 45000 }, function(result)
+		finish(result, nil)
+	end)
+	if not ok then
+		finish(nil, err)
+	end
+end
+
+local function handle_remove_bot(ev: any)
+	local argv = { lark_bin(), "config", "remove" }
+	local done = false
+	local function finish(result: any, spawn_err: any)
+		if done then
+			return
+		end
+		done = true
+		if spawn_err ~= nil then
+			ev:reply({ ok = false, error = clip("无法运行 lark-cli：" .. tostring(spawn_err), 400) })
+			return
+		end
+		local parsed = parse_json_output(result.stdout or "")
+		if parsed == nil then
+			parsed = parse_json_output(result.stderr or "")
+		end
+		local ok = tonumber(result.status) == 0
+		local err = ""
+		if parsed ~= nil and parsed.ok == false then
+			ok = false
+			err = envelope_error(parsed)
+		end
+		if not ok then
+			if err == "" then
+				err = trim(result.stderr or result.stdout or "")
+			end
+			if err == "" then
+				err = "lark-cli config remove 失败（" .. tostring(result.status) .. "）"
+			end
+			ev:reply({ ok = false, error = clip(err, 400) })
+			return
+		end
+		write_table("bot", { configured = false, checkedAt = now_ms() })
+		clear_chat_state()
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		restart_consumer(500)
+		ev:reply({ ok = true })
+	end
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = 30000 }, function(result)
+		finish(result, nil)
+	end)
+	if not ok then
+		finish(nil, err)
+	end
+end
+
 -- Reply ---------------------------------------------------------------------
 
 local function run_reply(ev: any, data: any)
@@ -1009,6 +1311,18 @@ tern.on("message", function(ev, _cx)
 		restart_consumer(800)
 		return { ok = true }
 	end
+	if op == "refresh_bot" then
+		handle_refresh_bot(ev)
+		return nil
+	end
+	if op == "configure_bot" then
+		handle_configure_bot(ev, data)
+		return nil
+	end
+	if op == "remove_bot" then
+		handle_remove_bot(ev)
+		return nil
+	end
 	if op == "reply" then
 		run_reply(ev, data)
 		return nil
@@ -1050,5 +1364,15 @@ touch_status({
 	lastReadyAt = "__nil__",
 	startedAt = now_ms(),
 })
+local function bot_tick()
+	if stopping then
+		return
+	end
+	refresh_bot(false)
+	tern.timer(BOT_REFRESH_MS, bot_tick)
+end
+
 start_consumer()
 tern.timer(HEARTBEAT_MS, heartbeat)
+refresh_bot(false)
+tern.timer(BOT_REFRESH_MS, bot_tick)

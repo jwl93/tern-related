@@ -260,6 +260,26 @@ local function build_snapshot(cx: any): any
 	if type(last_chat) ~= "table" then
 		last_chat = nil
 	end
+	local bot = kv_get("bot")
+	if type(bot) ~= "table" then
+		bot = nil
+	end
+	local bot_view = nil
+	if bot ~= nil then
+		bot_view = {
+			configured = bot.configured == true,
+			appId = tostring(bot.appId or ""),
+			profile = tostring(bot.profile or ""),
+			brand = tostring(bot.brand or ""),
+			identity = tostring(bot.identity or ""),
+			defaultAs = tostring(bot.defaultAs or ""),
+			tokenStatus = tostring(bot.tokenStatus or ""),
+			available = bot.available == true,
+			message = tostring(bot.message or ""),
+			error = tostring(bot.error or ""),
+			checkedAt = tonumber(bot.checkedAt),
+		}
+	end
 	local st = kv_get("status")
 	local status_view = nil
 	if type(st) == "table" then
@@ -319,6 +339,7 @@ local function build_snapshot(cx: any): any
 
 	return {
 		now = now,
+		bot = bot_view,
 		bind = bind,
 		chat = chat,
 		lastChat = last_chat,
@@ -348,6 +369,15 @@ local function snapshot_key_of(snap: any): string
 			end
 		end
 		copy.status = st
+	end
+	if type(copy.bot) == "table" then
+		local b = {}
+		for k, v in pairs(copy.bot) do
+			if k ~= "checkedAt" then
+				b[k] = v
+			end
+		end
+		copy.bot = b
 	end
 	local ok, encoded = pcall(tern.json.encode, copy)
 	if ok and type(encoded) == "string" then
@@ -629,9 +659,138 @@ local function bind_last_chat(cx: any)
 	end)
 end
 
+local function configure_bot_flow(cx: any)
+	cx:pick({
+		placeholder = "选择飞书品牌",
+		icon = "message",
+		action = "下一步",
+		items = {
+			{ label = "飞书（feishu）", detail = "国内飞书 open.feishu.cn", value = "feishu", current = true },
+			{ label = "Lark（lark）", detail = "海外 Lark open.larksuite.com", value = "lark" },
+		},
+	}):next(function(item, _err, cx2)
+		if item == nil or cx2 == nil then
+			return
+		end
+		local brand = tostring(item.value or "feishu")
+		cx2:prompt({
+			placeholder = "飞书 App ID（cli_ 开头）",
+			icon = "key",
+			action = "下一步",
+		}):next(function(app_id, _err2, cx3)
+			if cx3 == nil then
+				return
+			end
+			app_id = trim(app_id)
+			if app_id == "" then
+				toast(cx3, "warning", "未填写 App ID，已取消配置")
+				return
+			end
+			cx3:prompt({
+				placeholder = "App Secret（仅通过 stdin 传给 lark-cli，不保存）",
+				icon = "key",
+				action = "配置机器人",
+			}):next(function(secret, _err3, cx4)
+				if cx4 == nil then
+					return
+				end
+				if secret == nil or secret == "" then
+					toast(cx4, "warning", "未填写 App Secret，已取消配置")
+					return
+				end
+				send_host(
+					cx4,
+					{ op = "configure_bot", appId = app_id, appSecret = secret, brand = brand },
+					function(answer, err, cx5)
+						local use_cx = cx5 or cx4
+						if err ~= nil then
+							toast(use_cx, "error", "配置飞书机器人失败", clip(err, 160))
+						elseif type(answer) == "table" and answer.ok == true then
+							local bot = answer.bot
+							if type(bot) == "table" and bot.configured == true and bot.available == true then
+								toast(use_cx, "success", "飞书机器人已配置并就绪", clip(answer.appId or app_id, 80))
+							elseif type(bot) == "table" and tostring(bot.error or "") ~= "" then
+								toast(use_cx, "warning", "已保存机器人配置，但状态未就绪", clip(bot.error, 160))
+							else
+								toast(use_cx, "success", "已保存飞书机器人配置", clip(answer.appId or app_id, 80))
+							end
+							if type(answer) == "table" and answer.appChanged == true then
+								toast(use_cx, "info", "已更换机器人，旧聊天绑定已清空")
+							end
+						else
+							local msg = "配置失败"
+							if type(answer) == "table" then
+								msg = tostring(answer.error or msg)
+							end
+							toast(use_cx, "error", "配置飞书机器人失败", clip(msg, 160))
+						end
+						update_snapshot(use_cx, true)
+					end,
+					60000
+				)
+			end)
+		end)
+	end)
+end
+
+local function remove_bot_flow(cx: any)
+	cx:pick({
+		placeholder = "解除飞书机器人配置",
+		icon = "warning",
+		action = "确认",
+		items = {
+			{ label = "取消", detail = "保留当前 lark-cli 机器人配置", value = false, current = true },
+			{ label = "确认移除", detail = "调用 lark-cli config remove，并清空聊天绑定", value = true },
+		},
+	}):next(function(item, _err, cx2)
+		if item == nil or cx2 == nil or item.value ~= true then
+			return
+		end
+		send_host(cx2, { op = "remove_bot" }, function(answer, err, cx3)
+			local use_cx = cx3 or cx2
+			if err ~= nil then
+				toast(use_cx, "error", "解除机器人配置失败", clip(err, 160))
+			elseif type(answer) == "table" and answer.ok == true then
+				toast(use_cx, "success", "已移除 lark-cli 机器人配置")
+			else
+				local msg = "解除失败"
+				if type(answer) == "table" then
+					msg = tostring(answer.error or msg)
+				end
+				toast(use_cx, "error", "解除机器人配置失败", clip(msg, 160))
+			end
+			update_snapshot(use_cx, true)
+		end, 40000)
+	end)
+end
+
+local function refresh_bot_now(cx: any)
+	send_host(cx, { op = "refresh_bot" }, function(_answer, err, cx2)
+		local use_cx = cx2 or cx
+		if err ~= nil then
+			toast(use_cx, "error", "检测飞书机器人失败", clip(err, 160))
+		else
+			toast(use_cx, "info", "已重新检测飞书机器人状态")
+		end
+		update_snapshot(use_cx, true)
+	end, 20000)
+end
+
 local function handle_action(cx: any, act: string)
 	if act == "bind_current" then
 		bind_current(cx)
+		return
+	end
+	if act == "configure_bot" then
+		configure_bot_flow(cx)
+		return
+	end
+	if act == "remove_bot" then
+		remove_bot_flow(cx)
+		return
+	end
+	if act == "refresh_bot" then
+		refresh_bot_now(cx)
 		return
 	end
 	if act == "bind_last_chat" then
@@ -718,7 +877,7 @@ local function handle_action(cx: any, act: string)
 		return
 	end
 	if act == "refresh" then
-		update_snapshot(cx, true)
+		refresh_bot_now(cx)
 		return
 	end
 end
@@ -782,6 +941,17 @@ tern.command({
 		end
 		table.insert(parts, "排队 " .. tostring(snap.pendingCount or 0))
 		toast(cx, "info", "飞书桥接", table.concat(parts, " · "))
+	end,
+})
+
+tern.command({
+	id = "configure_bot",
+	title = "配置飞书机器人…",
+	description = "填写飞书 App ID / App Secret，配置 lark-cli 机器人并重启事件监听",
+	group = "飞书桥接",
+	icon = "message",
+	run = function(cx)
+		configure_bot_flow(cx)
 	end,
 })
 

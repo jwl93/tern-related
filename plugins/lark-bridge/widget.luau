@@ -115,12 +115,83 @@ end
 
 local function build_rows(snap: any): { any }
 	local rows: { any } = {}
+	local bot = snap.bot
 	local bind = snap.bind
 	local chat = snap.chat
 	local last_chat = snap.lastChat
 	local status = snap.status
 	local stats = snap.stats
 	local now = tonumber(snap.now) or (os.time() * 1000)
+
+	table.insert(rows, { heading = true, text = "飞书机器人" })
+	if type(bot) ~= "table" then
+		table.insert(rows, {
+			id = "bot",
+			label = "机器人",
+			text = "正在检测 lark-cli 配置…",
+			tone = "muted",
+			actions = { { id = "configure_bot", label = "配置机器人" } },
+		})
+	elseif bot.configured == true and bot.available == true then
+		local parts = { "已配置" }
+		if tostring(bot.appId or "") ~= "" then
+			table.insert(parts, short_chat(bot.appId))
+		end
+		if tostring(bot.brand or "") ~= "" then
+			table.insert(parts, tostring(bot.brand))
+		end
+		table.insert(parts, "bot 就绪")
+		table.insert(rows, {
+			id = "bot",
+			label = "机器人",
+			text = table.concat(parts, " · "),
+			tone = "ok",
+			actions = {
+				{ id = "configure_bot", label = "更换机器人" },
+				{ id = "remove_bot", label = "解除配置" },
+			},
+		})
+	elseif bot.configured == true then
+		local parts = { "已保存配置" }
+		if tostring(bot.appId or "") ~= "" then
+			table.insert(parts, short_chat(bot.appId))
+		end
+		if tostring(bot.brand or "") ~= "" then
+			table.insert(parts, tostring(bot.brand))
+		end
+		local detail = tostring(bot.error or "")
+		if detail == "" then
+			detail = tostring(bot.message or "")
+		end
+		if detail ~= "" then
+			table.insert(parts, clip(detail, 60))
+		else
+			table.insert(parts, "身份未就绪")
+		end
+		table.insert(rows, {
+			id = "bot",
+			label = "机器人",
+			text = table.concat(parts, " · "),
+			tone = "warn",
+			actions = {
+				{ id = "configure_bot", label = "更换机器人" },
+				{ id = "remove_bot", label = "解除配置" },
+			},
+		})
+	else
+		local detail = tostring(bot.error or "")
+		local text = "未配置 · 点击「配置机器人」填写 App ID / App Secret"
+		if detail ~= "" then
+			text = "未配置 · " .. clip(detail, 70)
+		end
+		table.insert(rows, {
+			id = "bot",
+			label = "机器人",
+			text = text,
+			tone = "warn",
+			actions = { { id = "configure_bot", label = "配置机器人" } },
+		})
+	end
 
 	table.insert(rows, { heading = true, text = "绑定关系" })
 	if type(bind) == "table" then
@@ -348,6 +419,7 @@ function M.build(snap: any): any
 	if type(snap) ~= "table" then
 		return { text = "飞书 —", tone = "muted", value = 0, card = {} }
 	end
+	local bot = snap.bot
 	local bind = snap.bind
 	local chat = snap.chat
 	local status = snap.status
@@ -363,7 +435,15 @@ function M.build(snap: any): any
 	local text = "飞书 ↔ omp"
 	local tone = "muted"
 	local value = 0
-	if not has_session and not has_chat then
+	if type(bot) == "table" and bot.configured ~= true then
+		text = "飞书 · 未配置机器人"
+		tone = "warn"
+		value = 0.1
+	elseif type(bot) == "table" and bot.configured == true and bot.available ~= true then
+		text = "飞书 · 机器人异常"
+		tone = "warn"
+		value = 0.15
+	elseif not has_session and not has_chat then
 		text = "飞书未绑定"
 		tone = "muted"
 	elseif not has_session then
