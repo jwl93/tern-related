@@ -636,6 +636,176 @@ local function restart_consumer(delay: number)
 	schedule_restart(delay)
 end
 
+-- Processing reactions ------------------------------------------------------
+-- Acknowledge an inbound message with an emoji while it is being handled and
+-- remove it once the reply is sent (or the message is released/timed out).
+-- Toggle via kv `reactionEnabled` (default true) and `reactionEmoji`
+-- (default "OnIt").
+
+local DEFAULT_REACTION_EMOJI = "OnIt"
+
+local function reaction_enabled(): boolean
+	return tern.kv.get("reactionEnabled") ~= false
+end
+
+local function reaction_emoji(): string
+	local emoji = trim(tostring(tern.kv.get("reactionEmoji") or ""))
+	if emoji == "" then
+		return DEFAULT_REACTION_EMOJI
+	end
+	return emoji
+end
+
+local function get_reactions(): any
+	local reactions = tern.kv.get("reactions")
+	if type(reactions) ~= "table" then
+		return {}
+	end
+	return reactions
+end
+
+local function encode_json(value: any): string
+	local ok, encoded = pcall(tern.json.encode, value)
+	if ok and type(encoded) == "string" then
+		return encoded
+	end
+	return ""
+end
+
+local function delete_reaction(messageId: string, reactionId: string)
+	if messageId == "" or reactionId == "" then
+		return
+	end
+	local params = encode_json({ message_id = messageId, reaction_id = reactionId })
+	if params == "" then
+		return
+	end
+	local argv = { lark_bin(), "im", "reactions", "delete", "--params", params, "--as", "bot" }
+	local ok, result = pcall(tern.process.run, argv, { timeout_ms = 15000 }, function(r)
+		local failed = true
+		if type(r) == "table" and tonumber(r.status) == 0 then
+			failed = false
+		end
+		if failed then
+			tern.log.warn("lark-bridge: 删除处理中表情失败 message=" .. messageId)
+		end
+	end)
+	if not ok then
+		tern.log.warn("lark-bridge: 无法执行删除表情命令: " .. tostring(result))
+	end
+end
+
+local function remove_processing_reaction(messageId: string)
+	if messageId == "" then
+		return
+	end
+	local reactions = get_reactions()
+	local rec = reactions[messageId]
+	if type(rec) ~= "table" then
+		return
+	end
+	local reactionId = tostring(rec.id or "")
+	if reactionId == "" then
+		-- create 还在进行中：标记取消，等回调拿到 reaction_id 后立即删除
+		reactions[messageId] = { cancelled = true, at = now_ms() }
+		write_table("reactions", reactions)
+		return
+	end
+	reactions[messageId] = nil
+	write_table("reactions", reactions)
+	delete_reaction(messageId, reactionId)
+end
+
+local function add_processing_reaction(messageId: string)
+	if messageId == "" or not reaction_enabled() then
+		return
+	end
+	local reactions = get_reactions()
+	local existing = reactions[messageId]
+	if type(existing) == "table" then
+		if tostring(existing.id or "") ~= "" or existing.pending == true or existing.cancelled == true then
+			return
+		end
+	end
+	local emoji = reaction_emoji()
+	reactions[messageId] = { pending = true, at = now_ms(), emoji = emoji }
+	write_table("reactions", reactions)
+	local params = encode_json({ message_id = messageId })
+	local body = encode_json({ reaction_type = { emoji_type = emoji } })
+	if params == "" or body == "" then
+		local current = get_reactions()
+		if type(current[messageId]) == "table" and current[messageId].pending == true then
+			current[messageId] = nil
+			write_table("reactions", current)
+		end
+		return
+	end
+	local argv = { lark_bin(), "im", "reactions", "create", "--params", params, "--data", body, "--as", "bot" }
+	local started, start_result = pcall(tern.process.run, argv, { timeout_ms = 15000 }, function(r)
+		local parsed = nil
+		if type(r) == "table" then
+			parsed = parse_json_line(r.stdout or "")
+			if parsed == nil then
+				parsed = parse_json_line(r.stderr or "")
+			end
+		end
+		local reactionId = ""
+		if type(parsed) == "table" then
+			if type(parsed.data) == "table" then
+				reactionId = tostring(parsed.data.reaction_id or "")
+			end
+			if reactionId == "" then
+				reactionId = tostring(parsed.reaction_id or "")
+			end
+		end
+		local current = get_reactions()
+		local rec = current[messageId]
+		if reactionId == "" then
+			if type(rec) == "table" and rec.pending == true then
+				current[messageId] = nil
+				write_table("reactions", current)
+			end
+			tern.log.warn("lark-bridge: 添加处理中表情失败 message=" .. messageId)
+			return
+		end
+		if type(rec) == "table" and rec.pending == true then
+			current[messageId] = { id = reactionId, at = rec.at or now_ms(), emoji = rec.emoji or emoji }
+			write_table("reactions", current)
+			return
+		end
+		-- 处理已结束（取消/已删除）：直接删掉刚加上的表情
+		if type(rec) == "table" then
+			current[messageId] = nil
+			write_table("reactions", current)
+		end
+		delete_reaction(messageId, reactionId)
+	end)
+	if not started then
+		local current = get_reactions()
+		if type(current[messageId]) == "table" and current[messageId].pending == true then
+			current[messageId] = nil
+			write_table("reactions", current)
+		end
+		tern.log.warn("lark-bridge: 无法执行添加表情命令: " .. tostring(start_result))
+	end
+end
+
+local function cleanup_reactions()
+	local inflight = tern.kv.get("inflight")
+	local has_inflight = type(inflight) == "table" and inflight.messageId ~= nil
+	local reactions = get_reactions()
+	local now = now_ms()
+	for messageId, rec in pairs(reactions) do
+		if type(rec) == "table" then
+			if rec.cancelled == true then
+				-- 等待 create 回调删除
+			elseif (not has_inflight and rec.pending ~= true) or now - (tonumber(rec.at) or 0) > INFLIGHT_TTL_MS then
+				remove_processing_reaction(tostring(messageId))
+			end
+		end
+	end
+end
+
 local function heartbeat()
 	if stopping then
 		return
@@ -649,6 +819,7 @@ local function heartbeat()
 	end
 	st.updatedAt = now_ms()
 	write_table("status", st)
+	cleanup_reactions()
 	tern.timer(HEARTBEAT_MS, heartbeat)
 end
 
@@ -1538,6 +1709,7 @@ local function handle_claim(data: any): any
 	local now = now_ms()
 	local inflight_at = tonumber(inflight.at) or 0
 	if inflight.messageId ~= nil and now - inflight_at > INFLIGHT_TTL_MS then
+		remove_processing_reaction(tostring(inflight.messageId or ""))
 		inflight = {}
 		write_table("inflight", inflight)
 	end
@@ -1569,6 +1741,7 @@ local function handle_claim(data: any): any
 		at = now,
 	}
 	write_table("inflight", inflight)
+	add_processing_reaction(tostring(item.messageId or ""))
 	return { ok = true, item = item }
 end
 
@@ -1594,6 +1767,7 @@ local function handle_ack(data: any): any
 	if type(inflight) == "table" and tostring(inflight.messageId or "") == messageId then
 		write_table("inflight", {})
 	end
+	remove_processing_reaction(messageId)
 	local stats = get_stats()
 	stats.queuedCount = #out
 	write_table("stats", stats)
@@ -1613,6 +1787,7 @@ local function handle_release(data: any): any
 		return { ok = true }
 	end
 	write_table("inflight", {})
+	remove_processing_reaction(tostring(inflight.messageId or ""))
 	return { ok = true }
 end
 

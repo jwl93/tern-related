@@ -29,6 +29,7 @@
 - 插件在后台启动 `lark-cli event consume im.message.receive_v1 --as bot`（无超时；插件重载时关闭 stdin 让 `lark-cli` 优雅退出，避免残留孤儿消费者），收到消息后放入本插件 `kv.json` 的 `pending` 队列；window half 每秒检查队列：自动模式走 `cx.agents:start`（新会话）或 `cx.agents:try_ask`（复用会话）；固定模式只处理绑定的聊天与会话。两种模式都用 `cx.agents:wait` 等待最终回复，再调用 host half `reply` 通过 `lark-cli im +messages-reply` 发回原飞书消息。
 - **富文本回复**：最终回复通过 `lark-cli im +messages-reply --markdown -`（内容经 stdin 传入）以飞书 `post` 富文本发送，Markdown 的标题、列表、加粗、链接、代码块等会自动渲染；若富文本发送失败（API 拒绝等），自动退回 `--text` 纯文本重试一次。`stats.lastReply.format` 记录实际使用的格式（`markdown`、`text`、`card` 或 `file`）。
 - **文件消息**：回复中可用 ` ```file ` 围栏写一个本地文件路径（如 `/tmp/demo.txt`）或已上传的 `file_xxx`；window half 拆出文件块，先发送其余 Markdown 文本，host half 对本地路径调用 `lark-cli im files create --data '{"file_type":"stream","file_name":"..."}' --file <path>` 上传拿 `file_key`，再用 `lark-cli im +messages-reply --file <file_key>` 发送文件消息；文件发送失败时按 `file → markdown → text` 顺序回退。
+- **处理中表情**：host half 在把消息从队列取出交给 omp（`claim`）时，用 `lark-cli im reactions create --params '{"message_id":...}' --data '{"reaction_type":{"emoji_type":"OnIt"}}' --as bot` 给原消息加一个「处理中」表情（`OnIt`），并在回复发送完成（`ack`）、处理被放弃（`release`）或超时回收时用 `im reactions delete --params '{"message_id":...,"reaction_id":...}'` 移除。可通过 kv `reactionEnabled`（默认 `true`，设为 `false` 关闭）与 `reactionEmoji`（默认 `OnIt`，可换其他 `emoji_type`）调整；`reactions` 保存消息到 `reaction_id` 的映射，失败仅记日志，不阻塞回复。
 - **卡片 / 交互消息**：回复中可用 ` ```card ` 围栏包含一个飞书交互卡片 JSON（`header`、`elements`、`button` 的 `url` 等）；window half 会拆出卡片块，先发送其余 Markdown 文本，再通过 `lark-cli im +messages-reply --msg-type interactive --content -` 发送卡片。卡片发送失败时按 `card → markdown → text` 顺序回退，避免丢回复。`build_prompt` 会提示 omp 会话可按此格式输出卡片。
 - **卡片回调（真交互）**：host half 额外启动第二个监听 `lark-cli event consume card.action.trigger --as bot`（长连接，状态写入 kv `cardStatus`）。收到表单提交 / 输入 / 按钮回调时，从 `form_value`（优先 `number`/`num`/`value`/`input`/`text` 字段）、`input_value` 或 `action_value` 提取值，并以 `收到：<值>` 作为对原卡片消息的回复发出（不经过 omp 会话）；`cardSeen` 按 `event_id` 去重。需在飞书开发者后台「应用 → 事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（长连接投递，无需额外 URL）。
 - 同一时间只处理一条消息；若对应会话忙（`working` / `waiting_input`），自动模式会短暂退避后再试，不会打断；固定模式绑定会话关闭超过数个检查周期会自动标记 `missing` 并暂停。
@@ -48,6 +49,8 @@
 - `status`：`lark-cli event consume` 子进程状态（`running`、`ready`、`pid`、`lastError`）
 - `bot`：`lark-cli whoami` 检测结果（`configured`、`appId`、`brand`、`identity`、`tokenStatus`、`available`、`error`、`checkedAt`），不含任何密钥
 - `cardStatus`：卡片回调监听状态（`running`/`ready`/`pid`/`lastError`/`lastEventAt`/`lastValue`/`lastReplyOk`/`lastReplyError` 等）
+- `reactions`：正在处理的消息 → 对应「处理中」表情的 `reaction_id`（结束后清除）
+- `reactionEnabled` / `reactionEmoji`：可选的「处理中」表情开关（默认 `true`）与表情类型（默认 `OnIt`）
 - `cardSeen`：已处理的卡片回调 `event_id`（最多 50 条，用于去重）
 - `stats`：收到 / 转发 / 忽略 / 丢弃计数与最近错误
 
@@ -57,6 +60,7 @@
 
 - 目前处理 `text` / `post` 类型消息；图片、文件、卡片等会被忽略并计入 `ignoredCount`。
 - 回复使用 `--markdown` 转飞书 `post` 富文本，不是完整 CommonMark/GFM：标题层级会被归一化、空行与换行可能被整理、Markdown 图片本地路径不会自动上传。卡片（interactive）消息需在回复里用 ` ```card ` 围栏显式给出卡片 JSON；`url` 按钮直接可用，`form` 输入框/`callback` 按钮依赖飞书后台启用 `card.action.trigger` 长连接回调，且当前回调处理只做 echo（不更新原卡片，不经过 omp 会话；需要更新卡片时可再用 `token` 调 `POST /open-apis/interactive/v1/card/update`）。
+- 「处理中」表情只会在 window half 领取消息后添加；处理完成/放弃后由 host half 删除。添加或删除失败只记日志、不影响回复；只能删除机器人自己添加的表情，机器人需要 `im:message.reactions:write_only` 权限。若回复发送非常快，表情可能只闪现一下。
 - 文件消息通过 ` ```file ` 围栏触发，一次回复发一个文件；文件大小/类型受飞书上传接口限制（`file_type` 固定 `stream`），本地路径由 daemon 进程读取，回复卡片与文件不会同时发送。
 - 飞书事件订阅需要 `lark-cli` 具备长连接事件能力且 bot 已在会话中。机器人被拉进或私聊的每个会话都能自动接管；但飞书侧仍需应用具备对应权限（读取/回复单聊与群聊消息）。
 - 自动模式每个聊天会话彼此独立；会话之间不共享上下文。首次创建会话依赖 `cx.agents:start`（Tern 的 omp 启动接口）。
