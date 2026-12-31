@@ -775,12 +775,10 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 			table.insert(steps, { card = card, text = body })
 		end
 	elseif #images > 0 then
-		if body ~= "" then
-			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
-		end
-		for _, img in ipairs(images) do
-			table.insert(steps, { image = img, text = body, noTextFallback = true })
-		end
+		-- One combined op: the host half sends the text, uploads and sends every
+		-- image, all inside a single window->host call. Sequential ops chained
+		-- from a previous op's callback were dropped silently (image never sent).
+		table.insert(steps, { images = images, text = body, combined = true, noTextFallback = true })
 	else
 		if body == "" then
 			body = "（omp 会话已处理，但没有返回文本内容。）"
@@ -820,6 +818,12 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 		end
 		if step.image ~= nil then
 			payload.image = step.image
+		end
+		if step.images ~= nil then
+			payload.images = step.images
+		end
+		if step.combined == true then
+			payload.combined = true
 		end
 		if step.noTextFallback == true then
 			payload.noTextFallback = true

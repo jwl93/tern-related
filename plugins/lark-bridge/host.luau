@@ -1286,9 +1286,25 @@ local function run_reply(ev: any, data: any)
 	local text = trim(data.text or "")
 	local card = data.card
 	local file_ref = trim(data.file or "")
-	local image_ref = trim(data.image or "")
 	local step_key = trim(data.stepKey or "")
 	local no_text_fallback = data.noTextFallback == true
+	local combined = data.combined == true
+	-- New window protocol: one op carries the whole reply (text + images) so
+	-- the window's call resolves once after every message went out. Old window
+	-- versions send one media per op (`image`/`file`/`card` with text + noTextFallback).
+	local image_refs: { string } = {}
+	if type(data.images) == "table" then
+		for _, v in ipairs(data.images) do
+			local s = trim(v)
+			if s ~= "" then
+				table.insert(image_refs, s)
+			end
+		end
+	end
+	local single_image = trim(data.image or "")
+	if single_image ~= "" then
+		table.insert(image_refs, single_image)
+	end
 	local card_json = ""
 	if card ~= nil then
 		if type(card) == "string" then
@@ -1300,12 +1316,13 @@ local function run_reply(ev: any, data: any)
 			end
 		end
 	end
-	if messageId == "" or (text == "" and card_json == "" and file_ref == "" and image_ref == "") then
+	if messageId == "" or (text == "" and card_json == "" and file_ref == "" and #image_refs == 0) then
 		ev:reply({ ok = false, error = "缺少 messageId 或回复内容" })
 		return
 	end
 	local content = clip(text, REPLY_MAX_CHARS)
-	local function build_argv(extra: { string }): { string }
+
+	local function build_argv(extra: { string }, key_suffix: string): { string }
 		local argv: { string }
 		if direct_chat then
 			argv = {
@@ -1327,10 +1344,10 @@ local function run_reply(ev: any, data: any)
 		for _, v in ipairs(extra) do
 			table.insert(argv, v)
 		end
-		-- Feishu-side dedupe: a retried step (timeout/network) never posts the same
-		-- text/file/image twice. Key = "<messageId>#<stepIndex>", at most 50 chars.
+		-- Feishu-side dedupe per stage and attempt: retries never post twice and a
+		-- fallback format uses its own key, so dedupe cannot swallow the fallback.
 		if step_key ~= "" then
-			local key = string.gsub(step_key, "[^%w_%-:%.]", "_")
+			local key = string.gsub(step_key, "[^%w_%-:%.]", "_") .. tostring(key_suffix or "")
 			if #key > 50 then
 				key = string.sub(key, 1, 50)
 			end
@@ -1343,175 +1360,64 @@ local function run_reply(ev: any, data: any)
 		table.insert(argv, "bot")
 		return argv
 	end
-	local attempts: { any } = {}
-	local settled = false
-	local attempt_index = 0
-	local attempt = "markdown"
-	local run_attempt: any
-	local function finish(result: any, spawn_err: any)
-		if settled then
-			return
-		end
-		settled = true
-		local ok = false
-		local err = ""
-		if spawn_err ~= nil then
-			err = tostring(spawn_err)
-		elseif type(result) == "table" then
-			if tonumber(result.status) == 0 then
-				ok = true
-				local parsed = parse_json_line(result.stdout or "")
-				if type(parsed) == "table" and parsed.ok == false then
-					ok = false
-					err = envelope_error(parsed)
-				end
-			else
-				local parsed = parse_json_line(result.stderr or "")
-				if parsed == nil then
-					parsed = parse_json_line(result.stdout or "")
-				end
-				err = envelope_error(parsed)
-				if err == "" then
-					err = trim(result.stderr or "")
-				end
-				if err == "" then
-					err = "lark-cli 回复失败（" .. tostring(result.status) .. "）"
-				end
-			end
-		else
-			err = "lark-cli 回复没有返回结果"
-		end
-		if not ok and err == "" then
-			err = "lark-cli 回复失败"
-		end
-		if not ok then
-			tern.log.warn("lark-bridge: reply attempt " .. attempt .. " failed: " .. clip(err, 300))
-		end
-		-- 发送失败时按顺序退回下一种格式（card → markdown → text），避免丢回复。
-		if not ok and spawn_err == nil and attempt_index < #attempts then
-			settled = false
-			run_attempt(attempt_index + 1)
-			return
-		end
-		if data.interim ~= true then
-			local now = now_ms()
-			local stats = get_stats()
-			if ok then
-				stats.replyCount = stats.replyCount + 1
-				stats.lastReplyAt = now
-				stats.lastError = nil
-				stats.lastReply = {
-					ok = true,
-					at = now,
-					messageId = messageId,
-					text = clip(content ~= "" and content or (file_ref ~= "" and file_ref or card_json), 200),
-					format = attempt,
-				}
-			else
-				stats.lastError = clip(err, 300)
-				stats.lastErrorAt = now
-				stats.lastReply = {
-					ok = false,
-					at = now,
-					messageId = messageId,
-					error = clip(err, 200),
-				}
-			end
-			write_table("stats", stats)
-		end
-		pcall(function()
-			tern.chrome.refresh()
-		end)
-		ev:reply({ ok = ok, error = err, replyMessageId = nil })
+
+	-- Stages run one after another; a stage is one Feishu message (Markdown text,
+	-- card, file, or image) with its own ordered attempts. The whole reply is one
+	-- host op: the window hears back only after the last stage finished.
+	local stages: { any } = {}
+	local function add_text_stage(body_text: string)
+		local sfx = "-s" .. tostring(#stages + 1)
+		table.insert(stages, {
+			kind = "markdown",
+			attempts = {
+				{ kind = "markdown", argv = build_argv({ "--markdown", "-" }, sfx), stdin = body_text },
+				{ kind = "text", argv = build_argv({ "--text", body_text }, sfx .. "f") },
+			},
+		})
 	end
-	run_attempt = function(next_index: number)
-		attempt_index = next_index
-		local spec = attempts[next_index]
-		if spec == nil then
+	local function add_notice_stage(notice: string)
+		local sfx = "-s" .. tostring(#stages + 1)
+		table.insert(stages, {
+			kind = "text",
+			attempts = {
+				{ kind = "text", argv = build_argv({ "--text", notice }, sfx) },
+			},
+		})
+	end
+	local function add_card_stage()
+		local sfx = "-s" .. tostring(#stages + 1)
+		table.insert(stages, {
+			kind = "card",
+			attempts = {
+				{ kind = "card", argv = build_argv({ "--msg-type", "interactive", "--content", "-" }, sfx), stdin = card_json },
+				{ kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }, sfx .. "f") },
+			},
+		})
+	end
+	local function upload_media(kind: string, ref: string, data_json: string, cb: (string) -> ())
+		local is_image = kind == "images"
+		if (is_image and (string.sub(ref, 1, 4) == "img_" or string.sub(ref, 1, 4) == "http")) or (not is_image and string.sub(ref, 1, 5) == "file_") then
+			cb(ref)
 			return
 		end
-		attempt = tostring(spec.kind or "text")
-		local opts: any = { timeout_ms = REPLY_TIMEOUT_MS }
-		if spec.stdin ~= nil then
-			opts.stdin = spec.stdin
-		end
-		local ok, result = pcall(tern.process.run, spec.argv, opts, function(r)
-			finish(r, nil)
-		end)
-		if not ok then
-			finish(nil, result)
-		end
-	end
-	local function build_attempts(file_key: string?, image_key: string?)
-		attempts = {}
-		if image_key ~= nil and image_key ~= "" then
-			table.insert(attempts, { kind = "image", argv = build_argv({ "--image", image_key }) })
-			if no_text_fallback then
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（图片消息发送失败）" }) })
-			elseif content ~= "" then
-				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
-			else
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（图片发送失败：" .. clip(image_ref, 120) .. "）" }) })
-			end
-		elseif file_key ~= nil and file_key ~= "" then
-			table.insert(attempts, { kind = "file", argv = build_argv({ "--file", file_key }) })
-			if no_text_fallback then
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（文件消息发送失败）" }) })
-			else
-				if content ~= "" then
-					table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-				end
-				local fallback = content
-				if fallback == "" then
-					fallback = "（文件发送失败：" .. clip(file_ref, 120) .. "）"
-				end
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", fallback }) })
-			end
-		elseif card_json ~= "" then
-			table.insert(attempts, {
-				kind = "card",
-				argv = build_argv({ "--msg-type", "interactive", "--content", "-" }),
-				stdin = card_json,
-			})
-			if no_text_fallback then
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
-			elseif content ~= "" then
-				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
-			else
-				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
-			end
-		else
-			table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
-			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
-		end
-		run_attempt(1)
-	end
-	if image_ref ~= "" then
-		-- Image key or URL: send directly. Local path: upload to Feishu first (img_key).
-		if string.sub(image_ref, 1, 4) == "img_" or string.sub(image_ref, 1, 4) == "http" then
-			build_attempts(nil, image_ref)
-			return
-		end
-		local image_dir, image_base = split_dir_base(image_ref)
-		local image_argv = {
+		local dir, base = split_dir_base(ref)
+		local argv = {
 			lark_bin(),
 			"im",
-			"images",
+			kind,
 			"create",
 			"--data",
-			'{"image_type":"message"}',
+			data_json,
 			"--file",
-			image_base,
+			base,
 			"--as",
 			"bot",
 		}
-		local image_opts: any = { timeout_ms = 60000 }
-		if image_dir ~= "" then
-			image_opts.cwd = image_dir
+		local opts: any = { timeout_ms = 60000 }
+		if dir ~= "" then
+			opts.cwd = dir
 		end
-		local started, started_result = pcall(tern.process.run, image_argv, image_opts, function(result)
+		local started, started_err = pcall(tern.process.run, argv, opts, function(result)
 			local parsed = nil
 			if type(result) == "table" then
 				parsed = parse_json_line(result.stdout or "")
@@ -1519,31 +1425,44 @@ local function run_reply(ev: any, data: any)
 					parsed = parse_json_line(result.stderr or "")
 				end
 			end
-			local image_key = ""
+			local key = ""
 			if type(parsed) == "table" and type(parsed.data) == "table" then
-				image_key = tostring(parsed.data.image_key or "")
+				key = tostring((is_image and parsed.data.image_key) or parsed.data.file_key or "")
 			end
-			if image_key == "" then
-				tern.log.warn("lark-bridge: image upload failed: " .. clip(tostring(result and result.stdout or "") .. tostring(result and result.stderr or ""), 300))
-				if no_text_fallback or content == "" then
-					content = "（图片上传失败：" .. clip(image_ref, 120) .. "）"
-				end
-				build_attempts(nil)
+			if key == "" then
+				tern.log.warn("lark-bridge: " .. (is_image and "image" or "file") .. " upload failed: " .. clip(tostring(result and result.stdout or "") .. tostring(result and result.stderr or ""), 300))
+				cb("")
 				return
 			end
-			build_attempts(nil, image_key)
+			cb(key)
 		end)
 		if not started then
-			if no_text_fallback or content == "" then
-				content = "（图片上传失败：" .. tostring(started_result) .. "）"
-			end
-			build_attempts(nil)
+			tern.log.warn("lark-bridge: media upload spawn failed: " .. tostring(started_err))
+			cb("")
 		end
-		return
 	end
-	if file_ref ~= "" and string.sub(file_ref, 1, 5) ~= "file_" then
-		local name = file_ref
-		local base = string.match(file_ref, "([^/\\]+)$")
+	local function add_image_stage(ref: string)
+		local sfx = "-s" .. tostring(#stages + 1)
+		table.insert(stages, {
+			kind = "image",
+			prepare = function(cb: (any) -> ())
+				upload_media("images", ref, '{"image_type":"message"}', function(key: string)
+					if key == "" then
+						cb({ { kind = "text", argv = build_argv({ "--text", "（图片上传失败：" .. clip(ref, 120) .. "）" }, sfx) } })
+						return
+					end
+					cb({
+						{ kind = "image", argv = build_argv({ "--image", key }, sfx) },
+						{ kind = "text", argv = build_argv({ "--text", "（图片消息发送失败）" }, sfx .. "f") },
+					})
+				end)
+			end,
+		})
+	end
+	local function add_file_stage(ref: string)
+		local sfx = "-s" .. tostring(#stages + 1)
+		local name = ref
+		local base = string.match(ref, "([^/\\]+)$")
 		if base ~= nil and base ~= "" then
 			name = base
 		end
@@ -1552,56 +1471,200 @@ local function run_reply(ev: any, data: any)
 		if encoded_ok and type(encoded) == "string" then
 			upload_body = encoded
 		end
-		local file_dir, file_base = split_dir_base(file_ref)
-		local upload_argv = {
-			lark_bin(),
-			"im",
-			"files",
-			"create",
-			"--data",
-			upload_body,
-			"--file",
-			file_base,
-			"--as",
-			"bot",
-		}
-		local upload_opts: any = { timeout_ms = 60000 }
-		if file_dir ~= "" then
-			upload_opts.cwd = file_dir
+		table.insert(stages, {
+			kind = "file",
+			prepare = function(cb: (any) -> ())
+				upload_media("files", ref, upload_body, function(key: string)
+					if key == "" then
+						cb({ { kind = "text", argv = build_argv({ "--text", "（文件上传失败：" .. clip(ref, 120) .. "）" }, sfx) } })
+						return
+					end
+					cb({
+						{ kind = "file", argv = build_argv({ "--file", key }, sfx) },
+						{ kind = "text", argv = build_argv({ "--text", "（文件消息发送失败）" }, sfx .. "f") },
+					})
+				end)
+			end,
+		})
+	end
+
+	local media_kind = ""
+	if card_json ~= "" then
+		media_kind = "card"
+	elseif file_ref ~= "" then
+		media_kind = "file"
+	elseif #image_refs > 0 then
+		media_kind = "image"
+	end
+	if media_kind == "" then
+		if content == "" then
+			content = "（omp 会话已处理，但没有返回文本内容。）"
 		end
-		local upload_started, upload_result = pcall(tern.process.run, upload_argv, upload_opts, function(result)
-			local parsed = nil
-			if type(result) == "table" then
-				parsed = parse_json_line(result.stdout or "")
-				if parsed == nil then
-					parsed = parse_json_line(result.stderr or "")
-				end
+		add_text_stage(content)
+	else
+		-- Send the body first when this op carries it: always for the combined
+		-- protocol, and for legacy ops only when the window did not already send
+		-- the body in a text step (noTextFallback=false).
+		if content ~= "" and (combined or not no_text_fallback) then
+			add_text_stage(content)
+		end
+		if media_kind == "card" then
+			add_card_stage()
+		elseif media_kind == "file" then
+			add_file_stage(file_ref)
+		else
+			for _, ref in ipairs(image_refs) do
+				add_image_stage(ref)
 			end
-			local file_key = ""
-			if type(parsed) == "table" and type(parsed.data) == "table" then
-				file_key = tostring(parsed.data.file_key or "")
-			end
-			if file_key == "" then
-				tern.log.warn("lark-bridge: file upload failed: " .. clip(tostring(result and result.stdout or "") .. tostring(result and result.stderr or ""), 300))
-				-- When the text step was already sent, never resend the whole body here
-				-- (no_text_fallback): send a short notice instead of duplicating the reply.
-				if no_text_fallback or content == "" then
-					content = "（文件上传失败：" .. clip(file_ref, 120) .. "）"
+		end
+	end
+
+	local overall_ok = true
+	local overall_err = ""
+	local stage_index = 0
+	local attempt_index = 1
+	local current_attempts: { any } = {}
+	local run_stage: any
+	local try_attempt: any
+
+	local function finish_reply()
+		if data.interim ~= true then
+			local now = now_ms()
+			local stats = get_stats()
+			if overall_ok then
+				stats.replyCount = stats.replyCount + 1
+				stats.lastReplyAt = now
+				stats.lastError = nil
+				local label = content
+				if label == "" then
+					if file_ref ~= "" then
+						label = file_ref
+					elseif #image_refs > 0 then
+						label = image_refs[1]
+					else
+						label = card_json
+					end
 				end
-				build_attempts(nil)
+				stats.lastReply = {
+					ok = true,
+					at = now,
+					messageId = messageId,
+					text = clip(label, 200),
+					format = tostring(stages[1] and stages[1].kind or "text"),
+				}
+			else
+				stats.lastError = clip(overall_err, 300)
+				stats.lastErrorAt = now
+				stats.lastReply = {
+					ok = false,
+					at = now,
+					messageId = messageId,
+					error = clip(overall_err, 200),
+				}
+			end
+			write_table("stats", stats)
+		end
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		ev:reply({ ok = overall_ok, error = overall_err, replyMessageId = nil })
+	end
+
+	try_attempt = function()
+		local spec = current_attempts[attempt_index]
+		if spec == nil then
+			run_stage()
+			return
+		end
+		local opts: any = { timeout_ms = REPLY_TIMEOUT_MS }
+		if spec.stdin ~= nil then
+			opts.stdin = spec.stdin
+		end
+		local settled = false
+		local function done(result: any, spawn_err: any)
+			if settled then
 				return
 			end
-			build_attempts(file_key)
-		end)
-		if not upload_started then
-			if no_text_fallback or content == "" then
-				content = "（文件上传失败：" .. tostring(upload_result) .. "）"
+			settled = true
+			local ok = false
+			local err = ""
+			if spawn_err ~= nil then
+				err = tostring(spawn_err)
+			elseif type(result) == "table" then
+				if tonumber(result.status) == 0 then
+					ok = true
+					local parsed = parse_json_line(result.stdout or "")
+					if type(parsed) == "table" and parsed.ok == false then
+						ok = false
+						err = envelope_error(parsed)
+					end
+				else
+					local parsed = parse_json_line(result.stderr or "")
+					if parsed == nil then
+						parsed = parse_json_line(result.stdout or "")
+					end
+					err = envelope_error(parsed)
+					if err == "" then
+						err = trim(result.stderr or "")
+					end
+					if err == "" then
+						err = "lark-cli 回复失败（" .. tostring(result.status) .. "）"
+					end
+				end
+			else
+				err = "lark-cli 回复没有返回结果"
 			end
-			build_attempts(nil)
+			if not ok and err == "" then
+				err = "lark-cli 回复失败"
+			end
+			if not ok then
+				tern.log.warn("lark-bridge: reply attempt " .. tostring(spec.kind) .. " failed: " .. clip(err, 300))
+			end
+			if ok then
+				run_stage()
+			elseif spawn_err == nil and attempt_index < #current_attempts then
+				attempt_index += 1
+				try_attempt()
+			else
+				overall_ok = false
+				if overall_err == "" then
+					overall_err = err
+				end
+				run_stage()
+			end
 		end
-		return
+		local started, started_err = pcall(tern.process.run, spec.argv, opts, function(r)
+			done(r, nil)
+		end)
+		if not started then
+			done(nil, started_err)
+		end
 	end
-	build_attempts(file_ref ~= "" and file_ref or nil)
+
+	run_stage = function()
+		stage_index += 1
+		local stage = stages[stage_index]
+		if stage == nil then
+			finish_reply()
+			return
+		end
+		attempt_index = 1
+		if stage.prepare ~= nil then
+			local prepared = false
+			stage.prepare(function(attempts_list: any)
+				if prepared then
+					return
+				end
+				prepared = true
+				current_attempts = type(attempts_list) == "table" and attempts_list or {}
+				try_attempt()
+			end)
+			return
+		end
+		current_attempts = type(stage.attempts) == "table" and stage.attempts or {}
+		try_attempt()
+	end
+	run_stage()
 end
 
 -- Card action callbacks -----------------------------------------------------
