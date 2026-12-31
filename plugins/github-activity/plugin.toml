@@ -1,7 +1,7 @@
 schema = 1
 id = "github-activity"
 name = "GitHub Activity"
-version = "0.3.0"
+version = "0.3.1"
 description = "Widget-bar GitHub activity: unread PR / Issue notifications and recently updated PRs and issues involving you, read through the gh CLI; optionally bind an agent session to auto-interpret new notifications (delivered through the lark-bridge Feishu chat when the bound session belongs to a Feishu chat)."
 icon = "pull"
 host = "host.luau"

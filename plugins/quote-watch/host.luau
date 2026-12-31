@@ -39,14 +39,10 @@ local function market_of(id: string): string
 	return watchlist.market(id)
 end
 
-local function sync_order()
-	local list = watchlist.read()
-	if list ~= nil then
-		state.order = list
-	end
-	local order = state.order
+local function apply_order(list: { string })
+	state.order = list
 	local keep = {}
-	for _, id in ipairs(order) do
+	for _, id in ipairs(list) do
 		keep[id] = true
 	end
 	for id in pairs(state.quotes) do
@@ -63,7 +59,14 @@ local function sync_order()
 	if ok and type(saved) == "string" and keep[saved] then
 		state.primary = saved
 	else
-		state.primary = order[1] or ""
+		state.primary = list[1] or ""
+	end
+end
+
+local function sync_order()
+	local list = watchlist.read()
+	if list ~= nil then
+		apply_order(list)
 	end
 end
 
@@ -377,12 +380,16 @@ local function publish_line()
 	pcall(tern.kv.set, "priceLine", snap)
 end
 
-poll = function()
+-- skip_sync：刚在本进程用 watchlist.write 改过文件时跳过重读。
+-- Tern 1.0.8+ 的 tern.fs.write 在后台线程写，立刻重读可能拿到旧内容。
+poll = function(skip_sync: boolean?)
 	if fetching then
 		refresh_pending = true
 		return
 	end
-	sync_order()
+	if not skip_sync then
+		sync_order()
+	end
 	local order = state.order
 	if #order == 0 then
 		compute_status()
@@ -480,23 +487,18 @@ local function remove_symbol(id: string): (boolean?, string?)
 			out[#out + 1] = s
 		end
 	end
-	if #out == 0 then
-		local list = watchlist.read()
-		if list then
-			out = list
-		end
-	end
-	state.order = out
+	local was_primary = state.primary == id
+	apply_order(out)
 	state.quotes[id] = nil
 	state.trends[id] = nil
 	state.errors[id] = nil
-	if state.primary == id then
+	if was_primary then
 		state.primary = out[1] or ""
 		pcall(tern.kv.set, "primary", state.primary)
 	end
 	publish_line()
 	tern.chrome.refresh()
-	poll()
+	poll(true)
 	return true, nil
 end
 
@@ -574,9 +576,12 @@ tern.on("message", function(ev, _cx)
 		if id == nil then
 			return { ok = false, error = err or "无法添加" }
 		end
+		if added == true then
+			table.insert(state.order, id)
+		end
 		pcall(tern.kv.set, "primary", id)
 		state.primary = id
-		poll()
+		poll(true)
 		return { ok = true, quoteID = id, added = added == true }
 	end
 	if data.op == "remove" then

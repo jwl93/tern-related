@@ -516,7 +516,7 @@ function M.link(action: string, id: string?, mode: string?): string
 	return out
 end
 
-function M.ai_link(id: string, mode: string?, kind: string?, file: string?, pane: number?, barPane: number?): string
+function M.ai_link(id: string, mode: string?, kind: string?, file: string?, pane: number?, barPane: number?, question: string?): string
 	local parts = {
 		"mode=" .. M.url_encode(mode or "tab"),
 		"kind=" .. M.url_encode(kind or "diagnostic"),
@@ -529,6 +529,9 @@ function M.ai_link(id: string, mode: string?, kind: string?, file: string?, pane
 	end
 	if barPane then
 		table.insert(parts, "bar=" .. tostring(barPane))
+	end
+	if question and question ~= "" then
+		table.insert(parts, "q=" .. M.url_encode(question))
 	end
 	return "tern-remote-servers://ai/" .. M.url_encode(id) .. "?" .. table.concat(parts, "&")
 end

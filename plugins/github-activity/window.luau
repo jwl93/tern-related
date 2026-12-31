@@ -331,11 +331,16 @@ local function lark_chat_for_agent(agent: any): string?
 	return nil
 end
 
-local function push_lark_inbox(chat_id: string, text: string): (boolean, string?)
+-- cb(pushed, err, cx)：1.0.7 同步回调；Tern 1.0.8+ 写入返回 awaitable，写入完成后异步回调。
+local function push_lark_inbox(chat_id: string, text: string, cb: ((boolean, string?, any?) -> ())?): (boolean, string?)
 	local dir = sibling_dir("lark-bridge") .. "/inbox"
 	local mkdir_ok, mkdir_err = pcall(tern.fs.mkdir, dir)
 	if not mkdir_ok then
-		return false, tostring(mkdir_err)
+		local err = tostring(mkdir_err)
+		if cb then
+			cb(false, err)
+		end
+		return false, err
 	end
 	local id = string.format("%d-%06d", os.time(), math.random(0, 999999))
 	local payload = {
@@ -346,9 +351,30 @@ local function push_lark_inbox(chat_id: string, text: string): (boolean, string?
 		text = text,
 		at = os.time(),
 	}
-	local write_ok, write_err = pcall(tern.fs.write, dir .. "/" .. id .. ".json", tern.json.encode(payload, true) .. "\n")
+	local write_ok, write_res = pcall(tern.fs.write, dir .. "/" .. id .. ".json", tern.json.encode(payload, true) .. "\n")
 	if not write_ok then
-		return false, tostring(write_err)
+		local err = tostring(write_res)
+		if cb then
+			cb(false, err)
+		end
+		return false, err
+	end
+	if type(write_res) == "userdata" and type(write_res.next) == "function" then
+		write_res:next(function(_, err, cx2)
+			if err ~= nil then
+				if cb then
+					cb(false, tostring(err), cx2)
+				end
+				return
+			end
+			if cb then
+				cb(true, nil, cx2)
+			end
+		end)
+		return true, nil
+	end
+	if cb then
+		cb(true, nil)
 	end
 	return true, nil
 end
@@ -379,25 +405,8 @@ local function process_queue(cx: any, bind: any, agent: any)
 	if #queue_items() == 0 then
 		return
 	end
-	claiming = true
-	local sent = send_host(cx, { op = "claim" }, function(answer, err, cx2)
+	local function send_direct(cx2: any, item: any)
 		claiming = false
-		if err ~= nil or type(answer) ~= "table" or type(answer.item) ~= "table" then
-			return
-		end
-		local item = answer.item
-		local chat_id = lark_chat_for_agent(agent)
-		if chat_id ~= nil and chat_id ~= "" then
-			local pushed, push_err = push_lark_inbox(chat_id, build_prompt(item))
-			if pushed then
-				remember_trigger(item, agent, bind, "feishu")
-				tern.chrome.refresh()
-				return
-			end
-			pcall(function()
-				cx2:toast("warning", "飞书推送失败，改为直接发到会话", clip(push_err, 120))
-			end)
-		end
 		local ok, result = pcall(function()
 			return cx2.agents:try_ask(agent.pane, build_prompt(item))
 		end)
@@ -432,6 +441,33 @@ local function process_queue(cx: any, bind: any, agent: any)
 		else
 			send_host(cx2, { op = "requeue", item = item })
 		end
+	end
+
+	claiming = true
+	local sent = send_host(cx, { op = "claim" }, function(answer, err, cx2)
+		if err ~= nil or type(answer) ~= "table" or type(answer.item) ~= "table" then
+			claiming = false
+			return
+		end
+		local item = answer.item
+		local chat_id = lark_chat_for_agent(agent)
+		if chat_id ~= nil and chat_id ~= "" then
+			push_lark_inbox(chat_id, build_prompt(item), function(pushed, push_err, cx3)
+				if pushed then
+					claiming = false
+					remember_trigger(item, agent, bind, "feishu")
+					tern.chrome.refresh()
+					return
+				end
+				local c = cx3 or cx2
+				pcall(function()
+					c:toast("warning", "飞书推送失败，改为直接发到会话", clip(push_err, 120))
+				end)
+				send_direct(c, item)
+			end)
+			return
+		end
+		send_direct(cx2, item)
 	end)
 	if not sent then
 		claiming = false

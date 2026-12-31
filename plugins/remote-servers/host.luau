@@ -399,39 +399,21 @@ end
 
 -- Diagnostics ---------------------------------------------------------------
 
-local ai_seq = 0
 local AI_BAR_MAX = 1000
 
-local function write_ai_context_file(server, kind: string, cx, extra: string?): string?
-	local d = servers.diag()[server.id]
-	local has_output = type(d) == "table" and type(d.output) == "string" and d.output ~= ""
-	if kind == "diagnostic" and not has_output then
-		toast(cx, "error", "暂无诊断输出", "请先运行诊断")
-		return nil
+-- 上下文文件由窗口半段写入（Tern 1.0.8 起 tern.fs.write 为异步 awaitable，host 回调无 cx 无法打开链接）；
+-- host 只生成 tern-remote-servers://ai 链接，窗口半段收到后创建文件并继续。
+local function open_ai(server, kind: string, mode: string, cx): boolean
+	if kind == "diagnostic" then
+		local d = servers.diag()[server.id]
+		local has_output = type(d) == "table" and type(d.output) == "string" and d.output ~= ""
+		if not has_output then
+			toast(cx, "error", "暂无诊断输出", "请先运行诊断")
+			return false
+		end
 	end
-	local dir = tern.plugin.data .. "/ai"
-	pcall(tern.fs.mkdir, dir)
-	ai_seq += 1
-	local path = dir .. "/" .. tostring(server.id) .. "-" .. tostring(math.floor(tern.now())) .. "-" .. tostring(ai_seq) .. ".md"
-	local text = servers.ai_context(server, servers.health()[server.id], d, kind)
-	if extra and extra ~= "" then
-		text = text .. extra
-	end
-	local ok, err = pcall(tern.fs.write, path, text)
-	if not ok then
-		toast(cx, "error", "无法写入 AI 上下文", tostring(err))
-		return nil
-	end
-	return path
-end
-
-local function open_ai(server, kind: string, mode: string, cx)
-	local path = write_ai_context_file(server, kind, cx)
-	if not path then
-		return nil
-	end
-	cx:open(servers.ai_link(server.id, mode, kind, path))
-	return path
+	cx:open(servers.ai_link(server.id, mode, kind))
+	return true
 end
 
 local function submit_ai_bar(state, cx)
@@ -445,15 +427,10 @@ local function submit_ai_bar(state, cx)
 		state.notice = { tone = "error", text = "先输入问题" }
 		return
 	end
-	local path = write_ai_context_file(server, "terminal", cx, "\n## 用户问题\n\n" .. question .. "\n")
-	if not path then
-		state.notice = { tone = "error", text = "无法写入 AI 上下文" }
-		return
-	end
 	state.text = ""
 	state.focused = false
 	state.notice = { tone = "info", text = "已发送：" .. servers.single_line(question, 36) }
-	cx:open(servers.ai_link(server.id, "beside", "terminal", path, state.terminalPane, cx.pane))
+	cx:open(servers.ai_link(server.id, "beside", "terminal", nil, state.terminalPane, cx.pane, question))
 end
 
 local function run_diag(server, state)

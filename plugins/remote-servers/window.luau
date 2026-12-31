@@ -31,6 +31,35 @@ local function toast_error(cx, text: string, sub: string?)
 	end)
 end
 
+-- Tern 1.0.8+：tern.fs.write/remove 返回 awaitable，在后台线程执行，错误经 :next 回调；
+-- 1.0.7 及以前同步执行。on_done(ok, err, cx2) 在 1.0.7 同步调用，在 1.0.8+ 写入完成后调用。
+local function write_file(file: string, text: string, on_done: (boolean, string?, any?) -> ())
+	local ok, res = pcall(tern.fs.write, file, text)
+	if not ok then
+		local err = tostring(res)
+		on_done(false, err)
+		return
+	end
+	if type(res) == "userdata" and type(res.next) == "function" then
+		res:next(function(_, err, cx2)
+			on_done(err == nil, err and tostring(err) or nil, cx2)
+		end)
+		return
+	end
+	on_done(true, nil)
+end
+
+local function remove_file(file: string)
+	local ok, res = pcall(tern.fs.remove, file)
+	if ok and type(res) == "userdata" and type(res.next) == "function" then
+		res:next(function(_, err)
+			if err ~= nil then
+				pcall(tern.log.warn, "remote-servers: 删除文件失败: " .. tostring(err))
+			end
+		end)
+	end
+end
+
 local function open_manager(cx)
 	pcall(capture_layout_ratios, cx)
 	for _, pane in cx.session:panes() do
@@ -301,11 +330,13 @@ local function read_terminal_context(cx, server: any, paneOverride: number?): (s
 	return text, pane, "最近 120 行（含 scrollback）"
 end
 
-local function append_context(cx, server: any, file: string, goal: string?, paneOverride: number?, goalLabel: string?): boolean
+-- on_done(ok, cx2)：写入完成后继续；1.0.7 同步、1.0.8+ 异步。
+local function append_context(cx, server: any, file: string, goal: string?, paneOverride: number?, goalLabel: string?, on_done: (boolean, any?) -> ())
 	local ok, existing = pcall(tern.fs.read, file, 512 * 1024)
 	if not ok then
 		toast_error(cx, "无法读取 AI 上下文", tostring(existing))
-		return false
+		on_done(false)
+		return
 	end
 	local text = existing
 	local excerpt, pane, desc = read_terminal_context(cx, server, paneOverride)
@@ -323,25 +354,33 @@ local function append_context(cx, server: any, file: string, goal: string?, pane
 	if goal and goal ~= "" then
 		text = text .. "\n## " .. (goalLabel or "用户目标") .. "\n\n" .. goal .. "\n"
 	end
-	local wok, werr = pcall(tern.fs.write, file, text)
-	if not wok then
-		toast_error(cx, "无法写入 AI 上下文", tostring(werr))
-		return false
-	end
-	return true
+	write_file(file, text, function(wok, werr, cx2)
+		if not wok then
+			toast_error(cx2 or cx, "无法写入 AI 上下文", tostring(werr))
+			on_done(false, cx2)
+			return
+		end
+		on_done(true, cx2)
+	end)
 end
 
-local function new_context_file(cx, server: any, kind: string): string?
+-- on_done(file, cx2)：写入完成后回调；extra 追加在上下文末尾（如「用户问题」章节）。
+local function new_context_file(cx, server: any, kind: string, extra: string?, on_done: (string?, any?) -> ())
 	local dir = tern.plugin.data .. "/ai"
 	pcall(tern.fs.mkdir, dir)
 	local file = dir .. "/" .. tostring(server.id) .. "-w-" .. tostring(math.floor(tern.now())) .. ".md"
 	local text = servers.ai_context(server, servers.health()[server.id], servers.diag()[server.id], kind)
-	local ok, err = pcall(tern.fs.write, file, text)
-	if not ok then
-		toast_error(cx, "无法写入 AI 上下文", tostring(err))
-		return nil
+	if extra and extra ~= "" then
+		text = text .. extra
 	end
-	return file
+	write_file(file, text, function(ok, err, cx2)
+		if not ok then
+			toast_error(cx2 or cx, "无法写入 AI 上下文", tostring(err))
+			on_done(nil, cx2)
+			return
+		end
+		on_done(file, cx2)
+	end)
 end
 
 local function build_ai_prompt(server: any, kind: string, file: string, goal: string?, terminalPane: number?): string
@@ -848,21 +887,25 @@ local function start_ai_command(cx, server: any, file: string, mode: string)
 			return
 		end
 		if not goal then
-			pcall(tern.fs.remove, file)
+			remove_file(file)
 			return
 		end
 		local clean = servers.trim(goal)
 		if clean == "" then
-			pcall(tern.fs.remove, file)
+			remove_file(file)
 			toast_error(cx2, "请输入要在服务器上做什么", "例如：清理日志并保留最近 7 天")
 			return
 		end
-		if append_context(cx2, server, file, clean) then
-			local prompt = build_ai_prompt(server, "command", file, clean, nil)
-			if not ask_bound_omp(cx2, server, prompt) then
-				launch_ai(cx2, server, "command", file, mode, clean)
+		append_context(cx2, server, file, clean, nil, nil, function(ok, cx3)
+			if not ok then
+				return
 			end
-		end
+			local c = cx3 or cx2
+			local prompt = build_ai_prompt(server, "command", file, clean, nil)
+			if not ask_bound_omp(c, server, prompt) then
+				launch_ai(c, server, "command", file, mode, clean)
+			end
+		end)
 	end)
 end
 
@@ -912,10 +955,12 @@ tern.command({
 				toast_error(cx2, "服务器不存在", tostring(choice.label))
 				return
 			end
-			local file = new_context_file(cx2, server, "command")
-			if file then
-				start_ai_command(cx2, server, file, "tab")
-			end
+			new_context_file(cx2, server, "command", nil, function(file, cx3)
+				if not file then
+					return
+				end
+				start_ai_command(cx3 or cx2, server, file, "tab")
+			end)
 		end)
 	end,
 })
@@ -1010,6 +1055,7 @@ local function parse_link(url: string)
 		file = params.file,
 		pane = params.pane and tonumber(params.pane) or nil,
 		bar = params.bar and tonumber(params.bar) or nil,
+		q = params.q,
 	}
 end
 
@@ -1042,25 +1088,50 @@ tern.route.link(function(link, cx)
 			toast_error(cx, "找不到这台服务器", "可能已被删除，请重新打开列表")
 			return { handled = true }
 		end
+		local function continue_with_file(file: string, c: any)
+			if parsed.kind == "command" then
+				start_ai_command(c, server, file, parsed.mode)
+			elseif parsed.kind == "terminal" then
+				append_context(c, server, file, nil, parsed.pane, nil, function(ok, cx2)
+					if not ok then
+						return
+					end
+					local c2 = cx2 or c
+					launch_ai_beside_bar(c2, server, file, parsed.pane, parsed.bar)
+				end)
+			else
+				append_context(c, server, file, nil, nil, nil, function(ok, cx2)
+					if not ok then
+						return
+					end
+					local c2 = cx2 or c
+					local prompt = build_ai_prompt(server, "diagnostic", file, nil, nil)
+					if not ask_bound_omp(c2, server, prompt) then
+						launch_ai(c2, server, "diagnostic", file, parsed.mode, nil)
+					end
+				end)
+			end
+		end
 		local file = parsed.file
-		if not is_context_file(file) or not tern.fs.exists(file) then
+		if is_context_file(file) and tern.fs.exists(file) then
+			continue_with_file(file, cx)
+			return { handled = true }
+		end
+		if type(parsed.file) == "string" and parsed.file ~= "" then
 			toast_error(cx, "AI 上下文已失效", "请重新运行诊断或重试")
 			return { handled = true }
 		end
-		if parsed.kind == "command" then
-			start_ai_command(cx, server, file, parsed.mode)
-		elseif parsed.kind == "terminal" then
-			if append_context(cx, server, file, nil, parsed.pane) then
-				launch_ai_beside_bar(cx, server, file, parsed.pane, parsed.bar)
-			end
-		else
-			if append_context(cx, server, file, nil) then
-				local prompt = build_ai_prompt(server, "diagnostic", file, nil, nil)
-				if not ask_bound_omp(cx, server, prompt) then
-					launch_ai(cx, server, "diagnostic", file, parsed.mode, nil)
-				end
-			end
+		-- 表单/按钮直接发起的 AI 请求（host 半段只生成链接）：由窗口半段写上下文文件后继续。
+		local extra = nil
+		if parsed.kind == "terminal" and type(parsed.q) == "string" and parsed.q ~= "" then
+			extra = "\n## 用户问题\n\n" .. parsed.q .. "\n"
 		end
+		new_context_file(cx, server, parsed.kind, extra, function(path, cx2)
+			if not path then
+				return
+			end
+			continue_with_file(path, cx2 or cx)
+		end)
 		return { handled = true }
 	end
 	return nil

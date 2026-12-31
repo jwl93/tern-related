@@ -855,7 +855,15 @@ local function process_inbox()
 		if string.sub(fname, -5) == ".json" then
 			local path = dir .. "/" .. fname
 			local rok, text = pcall(tern.fs.read, path, 65536)
-			pcall(tern.fs.remove, path)
+			-- Tern 1.0.8+ 删除返回 awaitable（后台执行，错误在 :next）；1.0.7 同步删除。
+			local rm_ok, rm_res = pcall(tern.fs.remove, path)
+			if rm_ok and type(rm_res) == "userdata" and type(rm_res.next) == "function" then
+				rm_res:next(function(_, err)
+					if err ~= nil then
+						pcall(tern.log.warn, "lark-bridge: 删除 inbox 文件失败: " .. tostring(err))
+					end
+				end)
+			end
 			if rok and type(text) == "string" then
 				local dok, obj = pcall(tern.json.decode, text)
 				if dok and type(obj) == "table" then

@@ -46,9 +46,18 @@ function M.read_sibling_kv(id: string): any
 end
 
 function M.write_sibling_kv(id: string, value: any): (boolean, string?)
-	local ok, err = pcall(tern.fs.write, M.sibling_kv_path(id), tern.json.encode(value, true) .. "\n")
+	local ok, res = pcall(tern.fs.write, M.sibling_kv_path(id), tern.json.encode(value, true) .. "\n")
 	if not ok then
-		return false, tostring(err)
+		return false, tostring(res)
+	end
+	-- Tern 1.0.8+：write 返回 awaitable（后台线程写，错误经 :next 返回）；1.0.7 同步写入。
+	-- 失败时记日志；窗口半段每 1.5 秒重读快照，页面随后按新状态刷新。
+	if type(res) == "userdata" and type(res.next) == "function" then
+		res:next(function(_, err)
+			if err ~= nil then
+				pcall(tern.log.warn, "omp-bindings: 写入 " .. tostring(id) .. "/kv.json 失败: " .. tostring(err))
+			end
+		end)
 	end
 	return true, nil
 end

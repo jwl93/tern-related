@@ -81,11 +81,27 @@ local function is_array(t: any): boolean
 	return true
 end
 
+-- Tern 1.0.8+：tern.fs.write 返回 awaitable 并在后台写入，错误经 :next 回调；1.0.7 及以前同步写入。两种版本都兼容。
+local function write_file(path: string, text: string): (boolean, string?)
+	local ok, res = pcall(tern.fs.write, path, text)
+	if not ok then
+		return false, tostring(res)
+	end
+	if type(res) == "userdata" and type(res.next) == "function" then
+		res:next(function(_, err)
+			if err ~= nil then
+				pcall(tern.log.warn, "quote-watch: 写入 " .. tostring(path) .. " 失败: " .. tostring(err))
+			end
+		end)
+	end
+	return true, nil
+end
+
 -- Returns nil when the file exists but can't be parsed (callers keep the last good list).
 function M.read(): { string }?
 	local path = M.path()
 	if not tern.fs.exists(path) then
-		pcall(tern.fs.write, path, M.DEFAULT_JSON)
+		write_file(path, M.DEFAULT_JSON)
 		return { "hk00700" }
 	end
 	local ok, text = pcall(tern.fs.read, path, 256 * 1024)
@@ -126,7 +142,7 @@ function M.write(list: { string })
 	for i, id in ipairs(list) do
 		parts[i] = '"' .. tostring(id) .. '"'
 	end
-	pcall(tern.fs.write, M.path(), "[" .. table.concat(parts, ", ") .. "]\n")
+	write_file(M.path(), "[" .. table.concat(parts, ", ") .. "]\n")
 end
 
 -- Appends raw to watchlist.json. Returns (quoteID, added, error?).

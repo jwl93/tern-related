@@ -563,7 +563,15 @@ local function write_origin(dest: string, pkg: any)
 		source = tostring(pkg.sourceId or ""),
 		installedAt = now(),
 	}
-	pcall(tern.fs.write, dest .. "/.skill-origin.json", tern.json.encode(data, true) .. "\n")
+	-- Tern 1.0.8+ 写文件返回 awaitable（后台写入，错误在 :next）；1.0.7 同步写入。
+	local w_ok, w_res = pcall(tern.fs.write, dest .. "/.skill-origin.json", tern.json.encode(data, true) .. "\n")
+	if w_ok and type(w_res) == "userdata" and type(w_res.next) == "function" then
+		w_res:next(function(_, err)
+			if err ~= nil then
+				pcall(tern.log.warn, "skill-market: 写入 .skill-origin.json 失败: " .. tostring(err))
+			end
+		end)
+	end
 end
 
 local function script_path(): string
