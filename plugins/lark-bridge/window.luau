@@ -484,7 +484,7 @@ local function build_prompt(item: any, chat: any): string
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
 		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息：正文照常写 Markdown，并在正文后另起一行写 @@lark-card@@<飞书交互卡片 JSON>@@/lark-card@@（卡片 JSON 必须是单行纯文本，**不要**放进反引号代码块/围栏，标记外不要加反引号；卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
-		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。",
+		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。不要在正文其他位置复述标记字符串本身。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
 	return table.concat(lines, "\n")
@@ -493,18 +493,33 @@ end
 -- Split an optional ```card fenced JSON block (Feishu interactive card)
 -- from the reply text. Returns the remaining Markdown text and the card JSON.
 local function extract_card_block(text: string): (string, string?)
-	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）
-	local m_start, m_end = string.find(text, "@@lark-card@@", 1, true)
-	if m_start ~= nil then
-		local c_start, c_end = string.find(text, "@@/lark-card@@", m_end + 1, true)
-		if c_start ~= nil then
-			local body = trim(string.sub(text, m_end + 1, c_start - 1))
-			local ok, decoded = pcall(tern.json.decode, body)
-			if ok and type(decoded) == "table" then
-				local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card@@"))
-				return rest, body
-			end
+	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）；
+	-- 正文里可能会提到标记名本身，所以扫描所有候选，取 body 为 {...} 结构的那个
+	local search_from = 1
+	local saw_marker = false
+	while true do
+		local m_start, m_end = string.find(text, "@@lark-card@@", search_from, true)
+		if m_start == nil then
+			break
 		end
+		saw_marker = true
+		local c_start, c_end = string.find(text, "@@/lark-card@@", m_end + 1, true)
+		if c_start == nil then
+			break
+		end
+		local body = trim(string.sub(text, m_end + 1, c_start - 1))
+		if #body > 1 and string.sub(body, 1, 1) == "{" and string.sub(body, #body) == "}" then
+			local ok = pcall(tern.json.decode, body)
+			if not ok then
+				pcall(tern.log.warn, "lark-bridge: card marker body is not valid JSON (" .. tostring(#body) .. " bytes) but will be sent as-is")
+			end
+			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card@@"))
+			return rest, body
+		end
+		search_from = m_end + 1
+	end
+	if saw_marker then
+		pcall(tern.log.warn, "lark-bridge: @@lark-card@@ marker found but no {..} body between markers; leaving text as-is")
 	end
 	local start_pos, body_start = string.find(text, "```card[^\n]*\n")
 	if start_pos == nil then
@@ -524,17 +539,24 @@ local function extract_card_block(text: string): (string, string?)
 end
 
 local function extract_file_block(text: string): (string, string?)
-	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）
-	local m_start, m_end = string.find(text, "@@lark-file@@", 1, true)
-	if m_start ~= nil then
-		local c_start, c_end = string.find(text, "@@/lark-file@@", m_end + 1, true)
-		if c_start ~= nil then
-			local body = trim(string.sub(text, m_end + 1, c_start - 1))
-			if body ~= "" and string.find(body, "\n", 1, true) == nil then
-				local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-file@@"))
-				return rest, body
-			end
+	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）；
+	-- 正文里可能会提到标记名本身，所以扫描所有候选
+	local search_from = 1
+	while true do
+		local m_start, m_end = string.find(text, "@@lark-file@@", search_from, true)
+		if m_start == nil then
+			break
 		end
+		local c_start, c_end = string.find(text, "@@/lark-file@@", m_end + 1, true)
+		if c_start == nil then
+			break
+		end
+		local body = trim(string.sub(text, m_end + 1, c_start - 1))
+		if body ~= "" and string.find(body, "\n", 1, true) == nil and not string.find(body, "@@", 1, true) then
+			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-file@@"))
+			return rest, body
+		end
+		search_from = m_end + 1
 	end
 	local start_pos, body_start = string.find(text, "```file[^\n]*\n")
 	if start_pos == nil then
