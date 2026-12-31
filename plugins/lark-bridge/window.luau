@@ -483,8 +483,8 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
-		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
-		"也可用 ```file 围栏写一个本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx，桥接会上传并作为文件消息发送，围栏外文本仍以 Markdown 发送。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息：正文照常写 Markdown，并在正文后另起一行写 @@lark-card@@<飞书交互卡片 JSON>@@/lark-card@@（卡片 JSON 必须是单行纯文本，**不要**放进反引号代码块/围栏，标记外不要加反引号；卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
+		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
 	return table.concat(lines, "\n")
@@ -493,6 +493,19 @@ end
 -- Split an optional ```card fenced JSON block (Feishu interactive card)
 -- from the reply text. Returns the remaining Markdown text and the card JSON.
 local function extract_card_block(text: string): (string, string?)
+	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）
+	local m_start, m_end = string.find(text, "@@lark-card@@", 1, true)
+	if m_start ~= nil then
+		local c_start, c_end = string.find(text, "@@/lark-card@@", m_end + 1, true)
+		if c_start ~= nil then
+			local body = trim(string.sub(text, m_end + 1, c_start - 1))
+			local ok, decoded = pcall(tern.json.decode, body)
+			if ok and type(decoded) == "table" then
+				local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card@@"))
+				return rest, body
+			end
+		end
+	end
 	local start_pos, body_start = string.find(text, "```card[^\n]*\n")
 	if start_pos == nil then
 		return text, nil
@@ -511,6 +524,18 @@ local function extract_card_block(text: string): (string, string?)
 end
 
 local function extract_file_block(text: string): (string, string?)
+	-- 首选无围栏标记：Tern 的 assistant 文本会把 fenced code 内容清空（见 README）
+	local m_start, m_end = string.find(text, "@@lark-file@@", 1, true)
+	if m_start ~= nil then
+		local c_start, c_end = string.find(text, "@@/lark-file@@", m_end + 1, true)
+		if c_start ~= nil then
+			local body = trim(string.sub(text, m_end + 1, c_start - 1))
+			if body ~= "" and string.find(body, "\n", 1, true) == nil then
+				local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-file@@"))
+				return rest, body
+			end
+		end
+	end
 	local start_pos, body_start = string.find(text, "```file[^\n]*\n")
 	if start_pos == nil then
 		return text, nil
