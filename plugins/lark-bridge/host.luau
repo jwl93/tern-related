@@ -707,6 +707,12 @@ local function remove_processing_reaction(messageId: string)
 	end
 	local reactionId = tostring(rec.id or "")
 	if reactionId == "" then
+		if rec.cancelled == true then
+			-- 取消占位已过时（create 回调不会再来了）：直接清除
+			reactions[messageId] = nil
+			write_table("reactions", reactions)
+			return
+		end
 		-- create 还在进行中：标记取消，等回调拿到 reaction_id 后立即删除
 		reactions[messageId] = { cancelled = true, at = now_ms() }
 		write_table("reactions", reactions)
@@ -2184,6 +2190,14 @@ tern.on("unload", function(_ev, _cx)
 		card_consumer = nil
 		card_consumer_pid = nil
 	end
+	-- 重载后旧的 create 回调不会再执行：清掉占位，带 id 的顺手尝试删除
+	local reactions = get_reactions()
+	for messageId, rec in pairs(reactions) do
+		if type(rec) == "table" and tostring(rec.id or "") ~= "" then
+			delete_reaction(tostring(messageId), tostring(rec.id))
+		end
+	end
+	write_table("reactions", {})
 	touch_status({
 		running = false,
 		ready = false,
