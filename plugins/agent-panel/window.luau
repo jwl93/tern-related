@@ -110,7 +110,15 @@ local function one_line(s: any, limit: number?): string
 	local text = string.gsub(s, "[%s\r\n\t]+", " ")
 	text = trim(text)
 	if limit ~= nil and #text > limit then
-		return string.sub(text, 1, limit - 1) .. "…"
+		local cut = limit - 3
+		while cut > 0 do
+			local b = string.byte(text, cut + 1)
+			if b == nil or b < 0x80 or b >= 0xC0 then
+				break
+			end
+			cut -= 1
+		end
+		return string.sub(text, 1, math.max(0, cut)) .. "…"
 	end
 	return text
 end

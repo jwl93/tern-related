@@ -175,7 +175,15 @@ local function pollUsage()
 		if result.status ~= 0 then
 			local detail = trim(result.stderr or "")
 			if #detail > 160 then
-				detail = string.sub(detail, 1, 160) .. "…"
+				local cut = 157
+				while cut > 0 do
+					local b = string.byte(detail, cut + 1)
+					if b == nil or b < 0x80 or b >= 0xC0 then
+						break
+					end
+					cut -= 1
+				end
+				detail = (cut > 0 and string.sub(detail, 1, cut) or "") .. "…"
 			end
 			snap.usageError = "用量统计失败" .. (if detail ~= "" then ": " .. detail else " (exit " .. tostring(result.status) .. ")")
 		else

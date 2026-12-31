@@ -130,7 +130,16 @@ end
 function M.single_line(s: string, max: number?): string
 	local v = string.gsub(M.trim(s), "%s+", " ")
 	if max and #v > max then
-		v = string.sub(v, 1, max - 1) .. "…"
+		-- 按字节上限截断并回退到 UTF-8 字符边界（Tern 1.0.8 起 UI 文本要求合法 UTF-8）。
+		local cut = max - 3
+		while cut > 0 do
+			local b = string.byte(v, cut + 1)
+			if b == nil or b < 0x80 or b >= 0xC0 then
+				break
+			end
+			cut -= 1
+		end
+		v = string.sub(v, 1, math.max(0, cut)) .. "…"
 	end
 	return v
 end

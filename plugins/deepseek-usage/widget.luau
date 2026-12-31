@@ -4,11 +4,23 @@
 
 local M = {}
 
+-- 按字节上限截断并回退到 UTF-8 字符边界（Tern 1.0.8 起卡片文本要求合法 UTF-8）。
 local function clip(s: string, max: number): string
 	if #s <= max then
 		return s
 	end
-	return string.sub(s, 1, max - 1) .. "…"
+	local cut = max - 3
+	while cut > 0 do
+		local b = string.byte(s, cut + 1)
+		if b == nil or b < 0x80 or b >= 0xC0 then
+			break
+		end
+		cut -= 1
+	end
+	if cut <= 0 then
+		return "…"
+	end
+	return string.sub(s, 1, cut) .. "…"
 end
 
 local function fmtInt(n: number): string
