@@ -643,6 +643,7 @@ end
 -- (default "OnIt").
 
 local DEFAULT_REACTION_EMOJI = "OnIt"
+local REACTION_CANCEL_TTL_MS = 30000
 
 local function reaction_enabled(): boolean
 	return tern.kv.get("reactionEnabled") ~= false
@@ -723,7 +724,10 @@ local function add_processing_reaction(messageId: string)
 	local reactions = get_reactions()
 	local existing = reactions[messageId]
 	if type(existing) == "table" then
-		if tostring(existing.id or "") ~= "" or existing.pending == true or existing.cancelled == true then
+		if tostring(existing.id or "") ~= "" or existing.pending == true then
+			return
+		end
+		if existing.cancelled == true and now_ms() - (tonumber(existing.at) or 0) < REACTION_CANCEL_TTL_MS then
 			return
 		end
 	end
@@ -798,7 +802,15 @@ local function cleanup_reactions()
 	for messageId, rec in pairs(reactions) do
 		if type(rec) == "table" then
 			if rec.cancelled == true then
-				-- 等待 create 回调删除
+				-- create 回调可能已丢失（如插件重载）：过期后清除取消占位
+				if now - (tonumber(rec.at) or 0) > REACTION_CANCEL_TTL_MS then
+					local current = get_reactions()
+					local latest = current[messageId]
+					if type(latest) == "table" and latest.cancelled == true then
+						current[messageId] = nil
+						write_table("reactions", current)
+					end
+				end
 			elseif (not has_inflight and rec.pending ~= true) or now - (tonumber(rec.at) or 0) > INFLIGHT_TTL_MS then
 				remove_processing_reaction(tostring(messageId))
 			end
