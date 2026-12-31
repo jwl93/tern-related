@@ -502,7 +502,7 @@ local function build_prompt(item: any, chat: any): string
 		"如需向用户确认（是/否、选项、数字、简短输入），不用等用户打字：可在回复中附一张确认卡片（form + select_static/input/button，用户提交后表单值会回传）；用户提交后你的会话会收到一条以「[卡片交互]」开头的消息，按它继续即可，不要在终端用交互式提问等用户输入。",
 		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息（推荐方式，卡片较大时必须用）：先用 write 工具把卡片 JSON 写入本地文件（如 /tmp/lark-card.json，单行/格式化 JSON 均可，文件内只有该 JSON），**回复的第一行**写 @@lark-card-file@@/tmp/lark-card.json@@/lark-card-file@@（放第一行，避免回复文本被截断），之后再写正文；小的卡片也可以直接在正文后另起一行写 @@lark-card@@<单行卡片 JSON>@@/lark-card@@（**不要**放进反引号代码块/围栏，标记外不要加反引号；回复文本可能丢失代码块内容或截断）。卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
 		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。不要在正文其他位置复述标记字符串本身。",
-		"发送图片（飞书内直接显示，可一次多张）：在正文后每张图另起一行写 @@lark-image@@<本地图片路径（PNG/JPG）>@@/lark-image@@（单行纯文本，不要放进代码围栏）。桥接会先发正文，再把每张图作为图片消息发出；不要在正文其他位置复述标记字符串本身。",
+		"发送图片（飞书内直接显示，可一次多张）：在正文后每张图另起一行、该行只写 @@lark-image@@<本地图片路径（PNG/JPG）>@@/lark-image@@（整行只有标记，不要放进代码围栏或与文字同行）。桥接会先发正文，再把每张图作为图片消息发出；不要在正文其他位置复述标记字符串本身。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
 	return table.concat(lines, "\n")
@@ -630,36 +630,35 @@ local function extract_file_block(text: string): (string, string?)
 end
 
 -- Inline images: `@@lark-image@@<local path>@@/lark-image@@`, repeatable. Returns the text
--- with every valid marker removed and the list of paths (sent as image messages).
+-- with every valid marker line removed and the list of paths (sent as image messages).
+-- Only a line holding nothing but the marker counts, so markers quoted inside prose
+-- or inline code (e.g. when explaining the syntax) are never treated as images.
 local function extract_image_blocks(text: string): (string, { string })
 	local images: { string } = {}
-	local cleaned = text
-	while true do
-		local found = false
-		local search_from = 1
-		while true do
-			local m_start, m_end = string.find(cleaned, "@@lark-image@@", search_from, true)
-			if m_start == nil then
-				break
+	local kept: { string } = {}
+	local start = 1
+	while start <= #text + 1 do
+		local nl = string.find(text, "\n", start, true)
+		local line = string.sub(text, start, (nl or (#text + 1)) - 1)
+		local t = trim(line)
+		local body = nil
+		if string.sub(t, 1, 14) == "@@lark-image@@" and string.sub(t, -15) == "@@/lark-image@@" and #t > 30 then
+			local inner = trim(string.sub(t, 15, #t - 15))
+			if inner ~= "" and not string.find(inner, "@@", 1, true) then
+				body = inner
 			end
-			local c_start, c_end = string.find(cleaned, "@@/lark-image@@", m_end + 1, true)
-			if c_start == nil then
-				break
-			end
-			local body = trim(string.sub(cleaned, m_end + 1, c_start - 1))
-			if body ~= "" and string.find(body, "\n", 1, true) == nil and not string.find(body, "@@", 1, true) then
-				table.insert(images, body)
-				cleaned = string.sub(cleaned, 1, m_start - 1) .. "\n" .. string.sub(cleaned, c_end + 1)
-				found = true
-				break
-			end
-			search_from = m_end + 1
 		end
-		if not found then
+		if body ~= nil then
+			table.insert(images, body)
+		else
+			table.insert(kept, line)
+		end
+		if nl == nil then
 			break
 		end
+		start = nl + 1
 	end
-	return trim(cleaned), images
+	return trim(table.concat(kept, "\n")), images
 end
 
 -- Tern's wait text may be truncated for long replies (and fenced code blocks may

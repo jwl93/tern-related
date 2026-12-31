@@ -131,6 +131,20 @@ local function touch_status(patch: any?): any
 	return st
 end
 
+-- lark-cli only accepts local upload paths inside its working directory (absolute paths outside
+-- cwd are rejected: "cannot open file"). Split a path so the upload can run with cwd = dirname
+-- and pass the bare file name.
+local function split_dir_base(path: string): (string, string)
+	local dir, base = string.match(path, "^(.*)/([^/]+)$")
+	if dir == nil then
+		return "", path
+	end
+	if dir == "" then
+		dir = "/"
+	end
+	return dir, base
+end
+
 local function lark_bin(): string
 	local candidates = {
 		"/opt/homebrew/bin/lark-cli",
@@ -1480,6 +1494,7 @@ local function run_reply(ev: any, data: any)
 			build_attempts(nil, image_ref)
 			return
 		end
+		local image_dir, image_base = split_dir_base(image_ref)
 		local image_argv = {
 			lark_bin(),
 			"im",
@@ -1488,11 +1503,15 @@ local function run_reply(ev: any, data: any)
 			"--data",
 			'{"image_type":"message"}',
 			"--file",
-			image_ref,
+			image_base,
 			"--as",
 			"bot",
 		}
-		local started, started_result = pcall(tern.process.run, image_argv, { timeout_ms = 60000 }, function(result)
+		local image_opts: any = { timeout_ms = 60000 }
+		if image_dir ~= "" then
+			image_opts.cwd = image_dir
+		end
+		local started, started_result = pcall(tern.process.run, image_argv, image_opts, function(result)
 			local parsed = nil
 			if type(result) == "table" then
 				parsed = parse_json_line(result.stdout or "")
@@ -1533,6 +1552,7 @@ local function run_reply(ev: any, data: any)
 		if encoded_ok and type(encoded) == "string" then
 			upload_body = encoded
 		end
+		local file_dir, file_base = split_dir_base(file_ref)
 		local upload_argv = {
 			lark_bin(),
 			"im",
@@ -1541,11 +1561,15 @@ local function run_reply(ev: any, data: any)
 			"--data",
 			upload_body,
 			"--file",
-			file_ref,
+			file_base,
 			"--as",
 			"bot",
 		}
-		local upload_started, upload_result = pcall(tern.process.run, upload_argv, { timeout_ms = 60000 }, function(result)
+		local upload_opts: any = { timeout_ms = 60000 }
+		if file_dir ~= "" then
+			upload_opts.cwd = file_dir
+		end
+		local upload_started, upload_result = pcall(tern.process.run, upload_argv, upload_opts, function(result)
 			local parsed = nil
 			if type(result) == "table" then
 				parsed = parse_json_line(result.stdout or "")
