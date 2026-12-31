@@ -957,18 +957,8 @@ local function run_reply(ev: any, data: any)
 		return
 	end
 	local content = clip(text, REPLY_MAX_CHARS)
-	local argv = {
-		lark_bin(),
-		"im",
-		"+messages-reply",
-		"--message-id",
-		messageId,
-		"--text",
-		content,
-		"--as",
-		"bot",
-	}
 	local settled = false
+	local attempt = "markdown"
 	local function finish(result: any, spawn_err: any)
 		if settled then
 			return
@@ -1005,6 +995,29 @@ local function run_reply(ev: any, data: any)
 		if not ok and err == "" then
 			err = "lark-cli 回复失败"
 		end
+		-- 富文本（post/markdown）发送失败时退回纯文本重试一次，避免丢回复。
+		if not ok and attempt == "markdown" and spawn_err == nil then
+			attempt = "text"
+			settled = false
+			local fallback_argv = {
+				lark_bin(),
+				"im",
+				"+messages-reply",
+				"--message-id",
+				messageId,
+				"--text",
+				content,
+				"--as",
+				"bot",
+			}
+			local retried, retry_result = pcall(tern.process.run, fallback_argv, { timeout_ms = REPLY_TIMEOUT_MS }, function(r)
+				finish(r, nil)
+			end)
+			if not retried then
+				finish(nil, retry_result)
+			end
+			return
+		end
 		local now = now_ms()
 		local stats = get_stats()
 		if ok then
@@ -1016,6 +1029,7 @@ local function run_reply(ev: any, data: any)
 				at = now,
 				messageId = messageId,
 				text = clip(content, 200),
+				format = attempt,
 			}
 		else
 			stats.lastError = clip(err, 300)
@@ -1033,7 +1047,18 @@ local function run_reply(ev: any, data: any)
 		end)
 		ev:reply({ ok = ok, error = err, replyMessageId = nil })
 	end
-	local ok, result = pcall(tern.process.run, argv, { timeout_ms = REPLY_TIMEOUT_MS }, function(r)
+	local argv = {
+		lark_bin(),
+		"im",
+		"+messages-reply",
+		"--message-id",
+		messageId,
+		"--markdown",
+		"-",
+		"--as",
+		"bot",
+	}
+	local ok, result = pcall(tern.process.run, argv, { stdin = content, timeout_ms = REPLY_TIMEOUT_MS }, function(r)
 		finish(r, nil)
 	end)
 	if not ok then
