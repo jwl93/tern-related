@@ -78,3 +78,4 @@
 - 机器人必须已启用长连接事件订阅（`im.message.receive_v1`）并加入目标会话；插件配置只解决 `lark-cli` 本地凭据，不会替你在飞书开发者后台开启事件订阅或发布应用版本。
 - **长回复截断 + 丢图（v0.10.5）**：Tern 的 `agents:wait` 返回文本在 ~1.4 KB 处截断（且剥离代码块），而 `agents:transcript` 对 omp 的 assistant 行 `text` 恒为空字符串 → 之前所有回复 >1.4 KB 时正文被截、尾部 `@@lark-image@@` 行被截掉（图片静默丢失，飞书把半截 `@@` 当 @提及吞掉）。现在 window half 在发送前用 `tail -c 1MB` 读 omp 会话 jsonl（`agents:list()` 的 `omp_session_file`），取最后一条有 text 块的 assistant 消息作为完整回复，读不到才退回 wait 文本；日志 `reply text wait_bytes= session_bytes=` 可核对。
 - **v0.10.6**：把会话文件读取放到 host half（op `reply_text`，`tail -c 1MB` + 解析最后一条 assistant text）。window half 的 `tern.process.run` 回调用不到（回调永不触发，回复直接卡死）——17:49 那轮就是这么没发出的。host 日志 `reply_text bytes= path=` 记录读到的字节数。
+- **v0.10.7**：`session_reply_text` 把 host 回调给的 fresh window cx 传给 `send_reply_and_ack`（此前用的是 wait 回调里捕获的 done_cx——该 cx 在异步回调时已失效，`cx.hosts:send` 抛错被 send_host 的 pcall 吞掉，于是 `reply built images=2` 之后 host 从未收到 `reply` op：17:49 与 17:51 两轮就是这么「静默丢图/丢回复」的）。

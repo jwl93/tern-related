@@ -665,7 +665,7 @@ end
 -- the structured transcript returns `text = ""` for omp assistant rows. The full
 -- reply is read from the omp session jsonl by the host half (op `reply_text`),
 -- which has process support; falls back to the wait text on any failure.
-local function session_reply_text(cx: any, pane: number, wait_text: string, cb: (string) -> ())
+local function session_reply_text(cx: any, pane: number, wait_text: string, cb: (string, any) -> ())
 	local path = ""
 	for _, a in ipairs(list_agents(cx)) do
 		if tonumber(a.pane) == pane then
@@ -677,7 +677,7 @@ local function session_reply_text(cx: any, pane: number, wait_text: string, cb: 
 		cb(wait_text)
 		return
 	end
-	send_host(cx, { op = "reply_text", path = path }, function(answer, _err, _cx2)
+	send_host(cx, { op = "reply_text", path = path }, function(answer, _err, cx2)
 		local text = ""
 		if type(answer) == "table" then
 			text = tostring(answer.text or "")
@@ -685,7 +685,9 @@ local function session_reply_text(cx: any, pane: number, wait_text: string, cb: 
 		if #text < #wait_text then
 			text = wait_text
 		end
-		cb(text)
+		-- pass the callback's fresh window cx through: the wait-time cx is spent by
+		-- now and cx.hosts:send on it fails silently (the 17:49/17:51 stalls).
+		cb(text, cx2)
 	end, 8000)
 end
 
@@ -917,8 +919,8 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 					}, nil)
 				end,
 				function(done_cx, text)
-					session_reply_text(done_cx, agent.pane, text, function(full)
-						send_reply_and_ack(done_cx, item, full)
+					session_reply_text(done_cx, agent.pane, text, function(full, fresh_cx)
+						send_reply_and_ack(fresh_cx or done_cx, item, full)
 					end)
 				end,
 				function(done_cx, err)
@@ -981,8 +983,8 @@ local function wait_and_reply(cx: any, item: any, pane: number, chat_id: string)
 		end,
 		function(done_cx, text)
 			map_session_now(done_cx, pane, chat_id)
-			session_reply_text(done_cx, pane, text, function(full)
-				send_reply_and_ack(done_cx, item, full)
+			session_reply_text(done_cx, pane, text, function(full, fresh_cx)
+				send_reply_and_ack(fresh_cx or done_cx, item, full)
 			end)
 		end,
 		function(done_cx, err)
