@@ -815,6 +815,13 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 		end
 		if step.images ~= nil then
 			payload.images = step.images
+			-- Carry the list as a JSON string too: some bridges drop table-typed
+			-- fields on the way to the host half, and then images_n was 0 there
+			-- (text-only reply, no error). The host prefers this when present.
+			local enc_ok, enc = pcall(tern.json.encode, step.images)
+			if enc_ok and type(enc) == "string" then
+				payload.imagesJson = enc
+			end
 		end
 		if step.combined == true then
 			payload.combined = true

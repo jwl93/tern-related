@@ -1293,7 +1293,18 @@ local function run_reply(ev: any, data: any)
 	-- the window's call resolves once after every message went out. Old window
 	-- versions send one media per op (`image`/`file`/`card` with text + noTextFallback).
 	local image_refs: { string } = {}
-	if type(data.images) == "table" then
+	if type(data.imagesJson) == "string" and data.imagesJson ~= "" then
+		local ok_dec, decoded = pcall(tern.json.decode, data.imagesJson)
+		if ok_dec and type(decoded) == "table" then
+			for _, v in ipairs(decoded) do
+				local s = trim(v)
+				if s ~= "" then
+					table.insert(image_refs, s)
+				end
+			end
+		end
+	end
+	if #image_refs == 0 and type(data.images) == "table" then
 		for _, v in ipairs(data.images) do
 			local s = trim(v)
 			if s ~= "" then
@@ -1319,7 +1330,7 @@ local function run_reply(ev: any, data: any)
 		end
 	end
 	tern.log.warn("lark-bridge: reply op combined=" .. tostring(combined) .. " images_n=" .. tostring(#image_refs)
-		.. " images_type=" .. type(data.images) .. " text_len=" .. tostring(#text)
+		.. " images_type=" .. type(data.images) .. " imagesJson=" .. tostring(type(data.imagesJson) == "string") .. " text_len=" .. tostring(#text)
 		.. " card=" .. tostring(data.card ~= nil) .. " file=" .. tostring(data.file ~= nil))
 	local single_image = trim(data.image or "")
 	if single_image ~= "" then
@@ -2202,8 +2213,11 @@ local function handle_claim(data: any): any
 	end
 	if inflight.messageId ~= nil then
 		local same = tostring(inflight.messageId) == tostring(item.messageId)
-		local same_worker = tostring(inflight.worker or "") == worker
-		if same and same_worker then
+		if same then
+			-- Same message still queued: the previous worker may have died with a
+			-- window/plugin reload. Always hand it to the current worker so a
+			-- reloaded window resumes waiting instead of idling until the TTL.
+			inflight.worker = worker
 			inflight.at = now
 			write_table("inflight", inflight)
 			return { ok = true, item = item }
