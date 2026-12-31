@@ -1121,6 +1121,78 @@ local function refresh_bot(restart_on_change: boolean?, cb: any?)
 	end
 end
 
+local function strip_turn_footer(t: string): string
+	local cut = t:find("\n·\n", 1, true)
+	while cut ~= nil do
+		local tail = string.sub(t, cut + 1)
+		if string.find(tail, "tok this turn", 1, true) ~= nil then
+			return string.sub(t, 1, cut - 1)
+		end
+		cut = t:find("\n·\n", cut + 1, true)
+	end
+	return t
+end
+
+local function parse_session_tail(tail: string): string
+	local lines: { string } = {}
+	for ln in string.gmatch(tail, "[^\n]+") do
+		table.insert(lines, ln)
+	end
+	for i = #lines, 1, -1 do
+		local ok, rec = pcall(tern.json.decode, lines[i])
+		if ok and type(rec) == "table" then
+			local msg = rec.message
+			if type(msg) == "table" and tostring(msg.role or "") == "assistant" and type(msg.content) == "table" then
+				local parts: { string } = {}
+				for _, b in ipairs(msg.content) do
+					if type(b) == "table" and tostring(b.type or "") == "text" then
+						local s = tostring(b.text or "")
+						if s ~= "" then
+							table.insert(parts, s)
+						end
+					end
+				end
+				if #parts > 0 then
+					return strip_turn_footer(table.concat(parts, "\n\n"))
+				end
+			end
+		end
+	end
+	return ""
+end
+
+-- The full reply text comes from the tail of the omp session jsonl: Tern's
+-- agents:wait text is truncated (~1.4 KB) and transcript assistant rows carry
+-- text = "". Runs in the host half — tern.process does not call back in the
+-- window half (the reply stalled there).
+local function handle_reply_text(ev: any, data: any)
+	local path = trim(data.path or "")
+	if path == "" then
+		ev:reply({ text = "" })
+		return
+	end
+	local done = false
+	local function finish(text: string)
+		if done then
+			return
+		end
+		done = true
+		tern.log.warn("lark-bridge: reply_text bytes=" .. tostring(#text) .. " path=" .. clip(path, 90))
+		ev:reply({ text = text })
+	end
+	local ok, err = pcall(tern.process.run, { "tail", "-c", "1048576", path }, { timeout_ms = 2000 }, function(res)
+		local text = ""
+		if type(res) == "table" and tostring(res.status) == "0" then
+			text = parse_session_tail(tostring(res.stdout or ""))
+		end
+		finish(text)
+	end)
+	if not ok then
+		tern.log.warn("lark-bridge: reply_text tail failed: " .. tostring(err))
+		finish("")
+	end
+end
+
 local function handle_refresh_bot(ev: any)
 	refresh_bot(false, function(bot)
 		ev:reply({ ok = true, bot = bot })
@@ -2621,6 +2693,10 @@ tern.on("message", function(ev, _cx)
 	end
 	if op == "remove_bot" then
 		handle_remove_bot(ev)
+		return nil
+	end
+	if op == "reply_text" then
+		handle_reply_text(ev, data)
 		return nil
 	end
 	if op == "reply" then

@@ -661,50 +661,10 @@ local function extract_image_blocks(text: string): (string, { string })
 	return trim(table.concat(kept, "\n")), images
 end
 
--- Tern's wait text is truncated (~1.4 KB) and fenced code blocks may be emptied.
--- The structured transcript returns `text = ""` for omp assistant rows, so the only
--- complete copy is the omp session jsonl on disk: read its tail and take the last
--- assistant message with text blocks. Falls back to the wait text on any failure.
-local function strip_turn_footer(t: string): string
-	local cut = t:find("\n·\n", 1, true)
-	while cut ~= nil do
-		local tail = string.sub(t, cut + 1)
-		if string.find(tail, "tok this turn", 1, true) ~= nil then
-			return string.sub(t, 1, cut - 1)
-		end
-		cut = t:find("\n·\n", cut + 1, true)
-	end
-	return t
-end
-
-local function parse_session_tail(tail: string): string
-	local lines: { string } = {}
-	for ln in string.gmatch(tail, "[^\n]+") do
-		table.insert(lines, ln)
-	end
-	for i = #lines, 1, -1 do
-		local ok, rec = pcall(tern.json.decode, lines[i])
-		if ok and type(rec) == "table" then
-			local msg = rec.message
-			if type(msg) == "table" and tostring(msg.role or "") == "assistant" and type(msg.content) == "table" then
-				local parts: { string } = {}
-				for _, b in ipairs(msg.content) do
-					if type(b) == "table" and tostring(b.type or "") == "text" then
-						local s = tostring(b.text or "")
-						if s ~= "" then
-							table.insert(parts, s)
-						end
-					end
-				end
-				if #parts > 0 then
-					return strip_turn_footer(table.concat(parts, "\n\n"))
-				end
-			end
-		end
-	end
-	return ""
-end
-
+-- Tern's wait text is truncated (~1.4 KB) and fenced code blocks may be emptied;
+-- the structured transcript returns `text = ""` for omp assistant rows. The full
+-- reply is read from the omp session jsonl by the host half (op `reply_text`),
+-- which has process support; falls back to the wait text on any failure.
 local function session_reply_text(cx: any, pane: number, wait_text: string, cb: (string) -> ())
 	local path = ""
 	for _, a in ipairs(list_agents(cx)) do
@@ -717,32 +677,16 @@ local function session_reply_text(cx: any, pane: number, wait_text: string, cb: 
 		cb(wait_text)
 		return
 	end
-	local function attempt(n: number)
-		local ok = pcall(function()
-			return tern.process.run({ "tail", "-c", "1048576", path }, { timeout_ms = 2000 }, function(res)
-				local text = ""
-				if type(res) == "table" and tostring(res.status) == "0" then
-					text = parse_session_tail(tostring(res.stdout or ""))
-				end
-				if text == "" and n < 4 then
-					tern.timer(150, function()
-						attempt(n + 1)
-					end)
-					return
-				end
-				if #text < #wait_text then
-					text = wait_text
-				end
-				tern.log.warn("lark-bridge: reply text wait_bytes=" .. tostring(#wait_text)
-					.. " session_bytes=" .. tostring(#text) .. " attempts=" .. tostring(n))
-				cb(text)
-			end)
-		end)
-		if not ok then
-			cb(wait_text)
+	send_host(cx, { op = "reply_text", path = path }, function(answer, _err, _cx2)
+		local text = ""
+		if type(answer) == "table" then
+			text = tostring(answer.text or "")
 		end
-	end
-	attempt(1)
+		if #text < #wait_text then
+			text = wait_text
+		end
+		cb(text)
+	end, 8000)
 end
 
 -- "agent_wait 超时" is not a failure: the omp session is still working.
