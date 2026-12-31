@@ -483,7 +483,7 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
-		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（header/elements/button url 等，卡片 2.0 不支持 note 标签，底部说明用 markdown 代替），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
 		"也可用 ```file 围栏写一个本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx，桥接会上传并作为文件消息发送，围栏外文本仍以 Markdown 发送。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}

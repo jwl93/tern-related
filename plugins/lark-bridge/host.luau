@@ -1402,39 +1402,102 @@ local function touch_card_status(patch: any?): any
 	return st
 end
 
-local function card_input_value(ev: any): string
-	local form_value = ev.form_value
-	if type(form_value) == "string" and trim(form_value) ~= "" then
-		local ok, decoded = pcall(tern.json.decode, form_value)
-		if ok and type(decoded) == "table" then
-			for _, key in ipairs({ "number", "num", "value", "input", "text" }) do
-				local v = decoded[key]
-				if v ~= nil and trim(tostring(v)) ~= "" then
-					return trim(tostring(v))
-				end
+local function card_scalar(v: any): string
+	if v == nil then
+		return ""
+	end
+	if type(v) == "table" then
+		local items = {}
+		for _, it in ipairs(v) do
+			local s = card_scalar(it)
+			if s ~= "" then
+				table.insert(items, s)
 			end
-			for _, v in pairs(decoded) do
-				if type(v) == "string" or type(v) == "number" then
-					local s = trim(tostring(v))
-					if s ~= "" then
-						return s
-					end
-				end
+		end
+		return table.concat(items, ", ")
+	end
+	if type(v) == "boolean" then
+		return v and "true" or "false"
+	end
+	return trim(tostring(v))
+end
+
+local function card_form_summary(form_value: any): string
+	if type(form_value) ~= "string" or trim(form_value) == "" then
+		return ""
+	end
+	local ok, decoded = pcall(tern.json.decode, form_value)
+	if not ok or type(decoded) ~= "table" then
+		return ""
+	end
+	local keys = {}
+	for k in pairs(decoded) do
+		table.insert(keys, tostring(k))
+	end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do
+		local s = card_scalar(decoded[k])
+		if s ~= "" then
+			table.insert(parts, k .. "=" .. s)
+		end
+	end
+	if #parts == 1 then
+		-- 单字段表单（常见 echo 场景）：直接回显值
+		for _, v in pairs(decoded) do
+			local one = card_scalar(v)
+			if one ~= "" then
+				return one
 			end
 		end
 	end
-	if ev.input_value ~= nil and trim(tostring(ev.input_value)) ~= "" then
-		return trim(tostring(ev.input_value))
+	return table.concat(parts, " · ")
+end
+
+local function card_input_value(ev: any): string
+	local form = card_form_summary(ev.form_value)
+	if form ~= "" then
+		return form
+	end
+	if ev.input_value ~= nil then
+		local s = card_scalar(ev.input_value)
+		if s ~= "" then
+			return s
+		end
+	end
+	if ev.option ~= nil then
+		local s = card_scalar(ev.option)
+		if s ~= "" then
+			return s
+		end
+	end
+	if ev.options ~= nil then
+		local s = card_scalar(ev.options)
+		if s ~= "" then
+			return s
+		end
+	end
+	if type(ev.checked) == "boolean" then
+		return ev.checked and "已勾选" or "取消勾选"
 	end
 	if ev.action_value ~= nil then
 		local raw = trim(tostring(ev.action_value))
 		if raw ~= "" then
 			local ok, decoded = pcall(tern.json.decode, raw)
 			if ok and type(decoded) == "table" then
-				for _, key in ipairs({ "number", "num", "value", "input" }) do
+				for _, key in ipairs({ "number", "num", "value", "input", "text", "option", "action" }) do
 					local v = decoded[key]
-					if v ~= nil and trim(tostring(v)) ~= "" then
-						return trim(tostring(v))
+					if v ~= nil then
+						local s = card_scalar(v)
+						if s ~= "" then
+							return s
+						end
+					end
+				end
+				for _, v in pairs(decoded) do
+					local s = card_scalar(v)
+					if s ~= "" then
+						return s
 					end
 				end
 			elseif raw ~= "{}" then
@@ -1465,7 +1528,9 @@ local function handle_card_action(ev: any)
 	end
 	local message_id = tostring(ev.message_id or "")
 	local value = card_input_value(ev)
-	local reply_text = value ~= "" and ("收到：" .. clip(value, 500)) or "已收到卡片交互（未读取到输入值）"
+	local action_tag = tostring(ev.action_tag or "")
+	local reply_text = value ~= "" and ("收到：" .. clip(value, 500))
+		or ("已收到卡片交互（" .. (action_tag ~= "" and action_tag or "未读取到输入值") .. "）")
 	touch_card_status({
 		lastEventAt = now_ms(),
 		lastEventId = event_id,
