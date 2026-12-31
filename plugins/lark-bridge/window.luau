@@ -483,7 +483,7 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
-		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息（推荐方式，卡片较大时必须用）：先用 write 工具把卡片 JSON 写入本地文件（如 /tmp/lark-card.json，单行/格式化 JSON 均可，文件内只有该 JSON），再在回复正文后另起一行写 @@lark-card-file@@/tmp/lark-card.json@@/lark-card-file@@；小的卡片也可以直接在正文后另起一行写 @@lark-card@@<单行卡片 JSON>@@/lark-card@@（**不要**放进反引号代码块/围栏，标记外不要加反引号；回复文本可能丢失代码块内容或截断）。卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息（推荐方式，卡片较大时必须用）：先用 write 工具把卡片 JSON 写入本地文件（如 /tmp/lark-card.json，单行/格式化 JSON 均可，文件内只有该 JSON），**回复的第一行**写 @@lark-card-file@@/tmp/lark-card.json@@/lark-card-file@@（放第一行，避免回复文本被截断），之后再写正文；小的卡片也可以直接在正文后另起一行写 @@lark-card@@<单行卡片 JSON>@@/lark-card@@（**不要**放进反引号代码块/围栏，标记外不要加反引号；回复文本可能丢失代码块内容或截断）。卡片 2.0：\"schema\":\"2.0\" + body.elements；header 支持 icon/text_tag_list；可用组件：column_set、chart（VChart chart_spec）、table（只能放根节点）、form（select_static/multi_select_static/date_picker/input + form_action_type=submit 按钮）、collapsible_panel（内不能放 form）、overflow、interactive_container、img（img_key）、img_combination、button（behaviors：callback/open_url，表单内按钮用 form_action_type）；不支持 note 标签，底部说明用 markdown；按钮主操作用 primary_filled），桥接会把 @@lark-card@@ 标记内容作为卡片消息发送，其余文本仍作为 Markdown 发送；卡片回调（表单/下拉/日期/勾选/按钮）会把值以「收到：<值>」回复到原消息。",
 		"发送文件：在正文后另起一行写 @@lark-file@@<本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx>@@/lark-file@@（单行纯文本，**不要**放进反引号代码块），桥接会上传并作为文件消息发送，标记外文本仍以 Markdown 发送。不要在正文其他位置复述标记字符串本身。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
@@ -609,6 +609,40 @@ local function extract_file_block(text: string): (string, string?)
 	end
 	local rest = trim(string.sub(text, 1, start_pos - 1) .. "\n" .. string.sub(text, close_pos + 4))
 	return rest, body
+end
+
+-- Tern's wait text may be truncated for long replies (and fenced code blocks may
+-- be emptied). The transcript keeps the full assistant text, so prefer it.
+local function full_reply_text(cx: any, pane: number, wait_text: string): string
+	local best = wait_text
+	local ok, messages = pcall(function()
+		return cx.agents:transcript(pane, { last = 12 })
+	end)
+	if ok and type(messages) == "table" then
+		for i = #messages, 1, -1 do
+			local m = messages[i]
+			if type(m) == "table" and tostring(m.role or "") == "assistant" then
+				local t = tostring(m.text or "")
+				if #t == 0 then
+					break
+				end
+				local cut = t:find("\n·\n", 1, true)
+				while cut ~= nil do
+					local tail = string.sub(t, cut + 1)
+					if string.find(tail, "tok this turn", 1, true) ~= nil then
+						t = string.sub(t, 1, cut - 1)
+						break
+					end
+					cut = t:find("\n·\n", cut + 1, true)
+				end
+				if #t > #best then
+					best = t
+				end
+				break
+			end
+		end
+	end
+	return best
 end
 
 local function send_reply_and_ack(cx: any, item: any, reply_text: string)
@@ -780,7 +814,7 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 					send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(wait_err, 240))
 					return
 				end
-				send_reply_and_ack(done_cx, item, tostring(text or ""))
+				send_reply_and_ack(done_cx, item, full_reply_text(done_cx, agent.pane, tostring(text or "")))
 			end)
 		elseif status == "busy" then
 			backoff_until = now_ms() + BUSY_BACKOFF_MS
@@ -835,7 +869,7 @@ local function wait_and_reply(cx: any, item: any, pane: number, chat_id: string)
 			send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(wait_err, 240))
 			return
 		end
-		send_reply_and_ack(done_cx, item, tostring(text or ""))
+		send_reply_and_ack(done_cx, item, full_reply_text(done_cx, pane, tostring(text or "")))
 	end)
 end
 
