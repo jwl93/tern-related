@@ -6,6 +6,7 @@
 -- plugin's kv.
 
 local EVENTS = "im.message.receive_v1"
+local CARD_EVENTS = "card.action.trigger"
 local HEARTBEAT_MS = 10000
 local BOT_REFRESH_MS = 60000
 local MAX_PENDING = 30
@@ -20,6 +21,12 @@ local stopping = false
 local restart_timer: any = nil
 local restarting_pid: number? = nil
 local last_stderr_error = ""
+local card_consumer: any = nil
+local card_consumer_pid: number? = nil
+local card_restart_timer: any = nil
+local card_restarting_pid: number? = nil
+local card_last_stderr = ""
+local restart_card_consumer: any
 
 local function now_ms(): number
 	return os.time() * 1000
@@ -781,6 +788,9 @@ local function refresh_bot(restart_on_change: boolean?, cb: any?)
 		local now_ready = bot.configured == true and bot.available == true
 		if restart_on_change and (prev_ready ~= now_ready or app_changed) then
 			restart_consumer(600)
+			if restart_card_consumer ~= nil then
+				restart_card_consumer(600)
+			end
 		end
 		pcall(function()
 			tern.chrome.refresh()
@@ -880,6 +890,9 @@ local function handle_configure_bot(ev: any, data: any)
 			tern.chrome.refresh()
 		end)
 		restart_consumer(300)
+		if restart_card_consumer ~= nil then
+			restart_card_consumer(300)
+		end
 		refresh_bot(false, function(bot)
 			ev:reply({
 				ok = true,
@@ -937,6 +950,9 @@ local function handle_remove_bot(ev: any)
 			tern.chrome.refresh()
 		end)
 		restart_consumer(500)
+		if restart_card_consumer ~= nil then
+			restart_card_consumer(500)
+		end
 		ev:reply({ ok = true })
 	end
 	local ok, err = pcall(tern.process.run, argv, { timeout_ms = 30000 }, function(result)
@@ -1095,6 +1111,349 @@ local function run_reply(ev: any, data: any)
 		end
 	end
 	run_attempt(1)
+end
+
+-- Card action callbacks -----------------------------------------------------
+-- Second consumer: `lark-cli event consume card.action.trigger --as bot`.
+-- Form submits / input events are answered by echoing the submitted value
+-- back as a reply to the card message.
+
+local function touch_card_status(patch: any?): any
+	local st = read_table("cardStatus")
+	st.running = st.running == true
+	st.ready = st.ready == true
+	if type(patch) == "table" then
+		for k, v in pairs(patch) do
+			if v == "__nil__" then
+				st[k] = nil
+			else
+				st[k] = v
+			end
+		end
+	end
+	st.updatedAt = now_ms()
+	write_table("cardStatus", st)
+	return st
+end
+
+local function card_input_value(ev: any): string
+	local form_value = ev.form_value
+	if type(form_value) == "string" and trim(form_value) ~= "" then
+		local ok, decoded = pcall(tern.json.decode, form_value)
+		if ok and type(decoded) == "table" then
+			for _, key in ipairs({ "number", "num", "value", "input", "text" }) do
+				local v = decoded[key]
+				if v ~= nil and trim(tostring(v)) ~= "" then
+					return trim(tostring(v))
+				end
+			end
+			for _, v in pairs(decoded) do
+				if type(v) == "string" or type(v) == "number" then
+					local s = trim(tostring(v))
+					if s ~= "" then
+						return s
+					end
+				end
+			end
+		end
+	end
+	if ev.input_value ~= nil and trim(tostring(ev.input_value)) ~= "" then
+		return trim(tostring(ev.input_value))
+	end
+	if ev.action_value ~= nil then
+		local raw = trim(tostring(ev.action_value))
+		if raw ~= "" then
+			local ok, decoded = pcall(tern.json.decode, raw)
+			if ok and type(decoded) == "table" then
+				for _, key in ipairs({ "number", "num", "value", "input" }) do
+					local v = decoded[key]
+					if v ~= nil and trim(tostring(v)) ~= "" then
+						return trim(tostring(v))
+					end
+				end
+			elseif raw ~= "{}" then
+				return raw
+			end
+		end
+	end
+	return ""
+end
+
+local function handle_card_action(ev: any)
+	local event_id = tostring(ev.event_id or "")
+	if event_id ~= "" then
+		local seen = tern.kv.get("cardSeen")
+		if type(seen) ~= "table" then
+			seen = {}
+		end
+		for _, id in ipairs(seen) do
+			if tostring(id) == event_id then
+				return
+			end
+		end
+		table.insert(seen, event_id)
+		while #seen > 50 do
+			table.remove(seen, 1)
+		end
+		write_table("cardSeen", seen)
+	end
+	local message_id = tostring(ev.message_id or "")
+	local value = card_input_value(ev)
+	local reply_text = value ~= "" and ("收到：" .. clip(value, 500)) or "已收到卡片交互（未读取到输入值）"
+	touch_card_status({
+		lastEventAt = now_ms(),
+		lastEventId = event_id,
+		lastActionTag = tostring(ev.action_tag or ""),
+		lastValue = clip(value, 200),
+		lastMessageId = message_id,
+		lastReplyOk = "__nil__",
+		lastReplyError = "__nil__",
+	})
+	if message_id == "" then
+		touch_card_status({ lastReplyOk = false, lastReplyError = "卡片回调缺少 message_id" })
+		return
+	end
+	local content = clip(reply_text, 2000)
+	local argv = {
+		lark_bin(),
+		"im",
+		"+messages-reply",
+		"--message-id",
+		message_id,
+		"--markdown",
+		"-",
+		"--as",
+		"bot",
+	}
+	local finished = false
+	local function finish(result: any, spawn_err: any)
+		if finished then
+			return
+		end
+		finished = true
+		local ok = false
+		local err = ""
+		if spawn_err ~= nil then
+			err = tostring(spawn_err)
+		elseif type(result) == "table" then
+			if tonumber(result.status) == 0 then
+				ok = true
+				local parsed = parse_json_line(result.stdout or "")
+				if type(parsed) == "table" and parsed.ok == false then
+					ok = false
+					err = envelope_error(parsed)
+				end
+			else
+				local parsed = parse_json_line(result.stderr or "")
+				if parsed == nil then
+					parsed = parse_json_line(result.stdout or "")
+				end
+				err = envelope_error(parsed)
+				if err == "" then
+					err = trim(result.stderr or "")
+				end
+				if err == "" then
+					err = "lark-cli 回复失败（" .. tostring(result.status) .. "）"
+				end
+			end
+		else
+			err = "lark-cli 回复没有返回结果"
+		end
+		if not ok and err == "" then
+			err = "lark-cli 回复失败"
+		end
+		if ok then
+			touch_card_status({
+				lastReplyOk = true,
+				lastReplyAt = now_ms(),
+				lastReplyText = clip(content, 200),
+				lastReplyError = "__nil__",
+			})
+		else
+			touch_card_status({
+				lastReplyOk = false,
+				lastReplyAt = now_ms(),
+				lastReplyError = clip(err, 300),
+			})
+		end
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+	end
+	local ok, result = pcall(tern.process.run, argv, { stdin = content, timeout_ms = REPLY_TIMEOUT_MS }, function(r)
+		finish(r, nil)
+	end)
+	if not ok then
+		finish(nil, result)
+	end
+end
+
+local start_card_consumer: any
+
+local function card_schedule_restart(delay: number)
+	if stopping then
+		return
+	end
+	if card_restart_timer ~= nil then
+		return
+	end
+	card_restart_timer = tern.timer(delay, function()
+		card_restart_timer = nil
+		if not stopping then
+			start_card_consumer()
+		end
+	end)
+end
+
+local function card_handle_exit(result: any)
+	local pid = tonumber(result.pid)
+	if card_consumer ~= nil and card_consumer_pid ~= nil and pid == card_consumer_pid then
+		card_consumer = nil
+		card_consumer_pid = nil
+	end
+	if card_restarting_pid ~= nil and pid == card_restarting_pid then
+		card_restarting_pid = nil
+		return
+	end
+	if stopping then
+		return
+	end
+	local status_code = tonumber(result.status) or -1
+	local err = card_last_stderr
+	if err == nil or err == "" then
+		err = "lark-cli 卡片回调监听已退出（" .. tostring(status_code) .. "）"
+	end
+	touch_card_status({
+		running = false,
+		ready = false,
+		starting = false,
+		pid = "__nil__",
+		lastError = clip(err, 300),
+	})
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	local delay = 10000
+	if status_code == 3 then
+		delay = 30000
+	end
+	card_schedule_restart(delay)
+end
+
+start_card_consumer = function()
+	if stopping or card_consumer ~= nil then
+		return
+	end
+	touch_card_status({
+		running = false,
+		ready = false,
+		starting = true,
+		pid = "__nil__",
+		startedAt = now_ms(),
+		lastError = "__nil__",
+	})
+	card_last_stderr = ""
+	local argv = {
+		lark_bin(),
+		"event",
+		"consume",
+		CARD_EVENTS,
+		"--as",
+		"bot",
+	}
+	local ok, child_or_err = pcall(tern.process.spawn, argv, {
+		split = "lines",
+		stdout = function(line)
+			local okLine, err = pcall(function()
+				local parsed = parse_json_line(line)
+				if type(parsed) == "table" then
+					handle_card_action(parsed)
+				end
+			end)
+			if not okLine then
+				tern.log.warn("lark-bridge card stdout handler: " .. tostring(err))
+			end
+		end,
+		stderr = function(line)
+			local okLine, err = pcall(function()
+				local text = trim(line)
+				if text == "" then
+					return
+				end
+				if string.find(text, "ready event_key=", 1, true) ~= nil then
+					touch_card_status({
+						running = true,
+						ready = true,
+						starting = false,
+						pid = card_consumer_pid,
+						lastReadyAt = now_ms(),
+						lastError = "__nil__",
+					})
+					pcall(function()
+						tern.chrome.refresh()
+					end)
+					return
+				end
+				card_last_stderr = clip(text, 300)
+			end)
+			if not okLine then
+				tern.log.warn("lark-bridge card stderr handler: " .. tostring(err))
+			end
+		end,
+		exit = function(result)
+			local okExit, err = pcall(card_handle_exit, result)
+			if not okExit then
+				tern.log.warn("lark-bridge card exit handler: " .. tostring(err))
+			end
+		end,
+	})
+	if not ok then
+		touch_card_status({
+			starting = false,
+			running = false,
+			ready = false,
+			lastError = clip("无法启动卡片回调监听：" .. tostring(child_or_err), 300),
+		})
+		card_schedule_restart(15000)
+		return
+	end
+	card_consumer = child_or_err
+	card_consumer_pid = tonumber(card_consumer.pid)
+	touch_card_status({
+		running = true,
+		starting = false,
+		pid = card_consumer_pid,
+		startedAt = now_ms(),
+	})
+	tern.log.info("lark-bridge: started lark-cli card consumer pid=" .. tostring(card_consumer_pid))
+end
+
+restart_card_consumer = function(delay: number)
+	if stopping then
+		return
+	end
+	if card_consumer ~= nil then
+		card_restarting_pid = card_consumer_pid
+		pcall(function()
+			card_consumer:close_stdin()
+		end)
+		card_consumer = nil
+		card_consumer_pid = nil
+	end
+	touch_card_status({
+		running = false,
+		ready = false,
+		starting = true,
+		pid = "__nil__",
+	})
+	card_last_stderr = ""
+	if card_restart_timer ~= nil then
+		pcall(function()
+			card_restart_timer:cancel()
+		end)
+		card_restart_timer = nil
+	end
+	card_schedule_restart(delay)
 end
 
 -- Sync ops ------------------------------------------------------------------
@@ -1548,6 +1907,12 @@ tern.on("unload", function(_ev, _cx)
 		end)
 		restart_timer = nil
 	end
+	if card_restart_timer ~= nil then
+		pcall(function()
+			card_restart_timer:cancel()
+		end)
+		card_restart_timer = nil
+	end
 	if consumer ~= nil then
 		local pid = consumer_pid
 		restarting_pid = pid
@@ -1557,7 +1922,21 @@ tern.on("unload", function(_ev, _cx)
 		consumer = nil
 		consumer_pid = nil
 	end
+	if card_consumer ~= nil then
+		card_restarting_pid = card_consumer_pid
+		pcall(function()
+			card_consumer:close_stdin()
+		end)
+		card_consumer = nil
+		card_consumer_pid = nil
+	end
 	touch_status({
+		running = false,
+		ready = false,
+		starting = false,
+		pid = "__nil__",
+	})
+	touch_card_status({
 		running = false,
 		ready = false,
 		starting = false,
@@ -1583,6 +1962,7 @@ local function bot_tick()
 end
 
 start_consumer()
+start_card_consumer()
 tern.timer(HEARTBEAT_MS, heartbeat)
 refresh_bot(false)
 tern.timer(BOT_REFRESH_MS, bot_tick)
