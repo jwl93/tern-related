@@ -3,6 +3,8 @@
 
 local M = {}
 
+local MAX_SESSION_ROWS = 5
+
 local function clip(s: any, max: number): string
 	local text = tostring(s or "")
 	if #text <= max then
@@ -113,16 +115,7 @@ local function status_text(st: any): (string, string)
 	return "监听离线", "warn"
 end
 
-local function build_rows(snap: any): { any }
-	local rows: { any } = {}
-	local bot = snap.bot
-	local bind = snap.bind
-	local chat = snap.chat
-	local last_chat = snap.lastChat
-	local status = snap.status
-	local stats = snap.stats
-	local now = tonumber(snap.now) or (os.time() * 1000)
-
+local function bot_rows(rows: { any }, bot: any)
 	table.insert(rows, { heading = true, text = "飞书机器人" })
 	if type(bot) ~= "table" then
 		table.insert(rows, {
@@ -192,6 +185,13 @@ local function build_rows(snap: any): { any }
 			actions = { { id = "configure_bot", label = "配置机器人" } },
 		})
 	end
+end
+
+local function bound_rows(rows: { any }, snap: any)
+	local bind = snap.bind
+	local chat = snap.chat
+	local last_chat = snap.lastChat
+	local now = tonumber(snap.now) or (os.time() * 1000)
 
 	table.insert(rows, { heading = true, text = "绑定关系" })
 	if type(bind) == "table" then
@@ -286,6 +286,147 @@ local function build_rows(snap: any): { any }
 			actions = actions,
 		})
 	end
+end
+
+local function auto_rows(rows: { any }, snap: any)
+	local paused = snap.paused == true
+	local sessions = snap.sessions
+	if type(sessions) ~= "table" then
+		sessions = {}
+	end
+	local session_count = tonumber(snap.sessionCount) or #sessions
+	local now = tonumber(snap.now) or (os.time() * 1000)
+
+	table.insert(rows, { heading = true, text = "自动会话" })
+	local auto_text = "运行中 · 任意飞书聊天自动创建/复用 omp 会话"
+	local auto_tone = "ok"
+	local toggle_label = "暂停"
+	if paused then
+		auto_text = "已暂停 · 不处理新消息"
+		auto_tone = "muted"
+		toggle_label = "开启"
+	end
+	table.insert(rows, {
+		id = "auto",
+		label = "自动桥接",
+		text = auto_text,
+		tone = auto_tone,
+		actions = { { id = "toggle_session", label = toggle_label } },
+	})
+
+	local cwd = tostring(snap.defaultCwd or "")
+	if cwd == "" then
+		cwd = "未设置（使用主目录）"
+	end
+	table.insert(rows, {
+		id = "cwd",
+		label = "新会话目录",
+		text = clip(cwd, 64),
+		tone = "muted",
+		actions = { { id = "set_cwd", label = "修改" } },
+	})
+
+	table.insert(rows, {
+		id = "sessions",
+		label = "聊天会话",
+		text = tostring(session_count) .. " 个",
+		tone = "muted",
+	})
+	if #sessions == 0 then
+		table.insert(rows, {
+			id = "sessions_empty",
+			label = "尚无会话",
+			text = "在飞书给机器人发消息，会自动为这个聊天创建 omp 会话",
+			tone = "muted",
+		})
+	else
+		local shown = 0
+		for _, s in ipairs(sessions) do
+			if shown >= MAX_SESSION_ROWS then
+				break
+			end
+			shown = shown + 1
+			local parts = { short_chat(s.chatId) }
+			if tostring(s.chatType or "") ~= "" then
+				table.insert(parts, tostring(s.chatType))
+			end
+			local online = s.online == true
+			if online then
+				if s.pane ~= nil then
+					table.insert(parts, "pane " .. tostring(s.pane))
+				end
+				table.insert(parts, tostring(s.state or "未知"))
+			else
+				table.insert(parts, "会话已关闭")
+			end
+			if tonumber(s.lastUsedAt) ~= nil then
+				table.insert(parts, fmt_ago(s.lastUsedAt, now))
+			end
+			local actions: { any } = {}
+			if online and s.pane ~= nil then
+				table.insert(actions, { id = "focus_session", label = "聚焦" })
+			end
+			table.insert(actions, { id = "reset_session", label = "重置" })
+			local tone = "muted"
+			if online then
+				tone = "ok"
+			end
+			table.insert(rows, {
+				id = "chat:" .. tostring(s.chatId),
+				label = "omp 会话",
+				text = table.concat(parts, " · "),
+				tone = tone,
+				actions = actions,
+			})
+		end
+		if session_count > MAX_SESSION_ROWS then
+			table.insert(rows, {
+				id = "sessions_more",
+				label = "其余会话",
+				text = "还有 " .. tostring(session_count - MAX_SESSION_ROWS) .. " 个，按最近使用排序",
+				tone = "muted",
+			})
+		end
+		table.insert(rows, {
+			id = "sessions_clear",
+			label = "重置映射",
+			text = "清空全部聊天会话映射",
+			tone = "muted",
+			actions = { { id = "clear_sessions", label = "清空" } },
+		})
+	end
+end
+
+local function build_rows(snap: any): { any }
+	local rows: { any } = {}
+	local bot = snap.bot
+	local bind = snap.bind
+	local status = snap.status
+	local stats = snap.stats
+	local last_chat = snap.lastChat
+	local now = tonumber(snap.now) or (os.time() * 1000)
+	local mode = "auto"
+	if snap.mode == "bound" then
+		mode = "bound"
+	end
+
+	bot_rows(rows, bot)
+
+	local auto_selected = mode == "auto"
+	table.insert(rows, {
+		id = "mode",
+		tabs = true,
+		actions = {
+			{ id = "mode_auto", label = "自动会话", selected = auto_selected },
+			{ id = "mode_bound", label = "固定会话", selected = not auto_selected },
+		},
+	})
+
+	if mode == "bound" then
+		bound_rows(rows, snap)
+	else
+		auto_rows(rows, snap)
+	end
 
 	table.insert(rows, { heading = true, text = "桥接状态" })
 
@@ -305,31 +446,50 @@ local function build_rows(snap: any): { any }
 		actions = { { id = "restart", label = "重启监听" } },
 	})
 
-	local agent_parts = { "—" }
-	local agent_tone = "muted"
-	if type(bind) == "table" then
-		if snap.agent ~= nil and snap.agent.pane ~= nil then
-			agent_parts = { tostring(snap.agent.state or "未知") }
-			if snap.processing == true then
-				table.insert(agent_parts, "处理中…")
-				agent_tone = "accent"
+	if mode == "bound" then
+		local agent_parts = { "—" }
+		local agent_tone = "muted"
+		if type(bind) == "table" then
+			if snap.agent ~= nil and snap.agent.pane ~= nil then
+				agent_parts = { tostring(snap.agent.state or "未知") }
+				if snap.processing == true then
+					table.insert(agent_parts, "处理中…")
+					agent_tone = "accent"
+				else
+					agent_tone = "ok"
+				end
+			elseif bind.missing == true then
+				agent_parts = { "会话已关闭" }
+				agent_tone = "warn"
 			else
-				agent_tone = "ok"
+				agent_parts = { "等待会话" }
+				agent_tone = "muted"
 			end
-		elseif bind.missing == true then
-			agent_parts = { "会话已关闭" }
-			agent_tone = "warn"
-		else
-			agent_parts = { "等待会话" }
-			agent_tone = "muted"
 		end
+		table.insert(rows, {
+			id = "agent",
+			label = "omp 状态",
+			text = table.concat(agent_parts, " · "),
+			tone = agent_tone,
+		})
+	else
+		local proc_text = "空闲"
+		local proc_tone = "muted"
+		if snap.processing == true then
+			local chat_id = tostring(snap.processingChat or "")
+			proc_text = "处理中…"
+			if chat_id ~= "" then
+				proc_text = "处理中 · " .. short_chat(chat_id)
+			end
+			proc_tone = "accent"
+		end
+		table.insert(rows, {
+			id = "agent",
+			label = "omp 状态",
+			text = proc_text,
+			tone = proc_tone,
+		})
 	end
-	table.insert(rows, {
-		id = "agent",
-		label = "omp 状态",
-		text = table.concat(agent_parts, " · "),
-		tone = agent_tone,
-	})
 
 	local stats_text = "尚未收到消息"
 	if type(stats) == "table" then
@@ -360,10 +520,14 @@ local function build_rows(snap: any): { any }
 		if from ~= "" then
 			prefix = prefix .. " · " .. from
 		end
+		local text = prefix .. " · 「" .. clip(last_chat.text, 80) .. "」"
+		if tostring(last_chat.chatId or "") ~= "" then
+			text = short_chat(last_chat.chatId) .. " · " .. text
+		end
 		table.insert(rows, {
 			id = "last_in",
 			label = "最近入站",
-			text = prefix .. " · 「" .. clip(last_chat.text, 80) .. "」",
+			text = text,
 			tone = "muted",
 		})
 	end
@@ -371,7 +535,12 @@ local function build_rows(snap: any): { any }
 	local pending = tonumber(snap.pendingCount) or 0
 	if pending > 0 and type(snap.pendingPreview) == "table" and #snap.pendingPreview > 0 then
 		table.insert(rows, { heading = true, text = "待处理消息（" .. tostring(pending) .. "）" })
+		local shown = 0
 		for i, item in ipairs(snap.pendingPreview) do
+			if shown >= 2 then
+				break
+			end
+			shown = shown + 1
 			table.insert(rows, {
 				id = "pending:" .. tostring(i),
 				label = "消息",
@@ -425,14 +594,13 @@ function M.build(snap: any): any
 	local status = snap.status
 	local stats = snap.stats
 	local pending = tonumber(snap.pendingCount) or 0
+	local mode = "auto"
+	if snap.mode == "bound" then
+		mode = "bound"
+	end
 
-	local has_session = type(bind) == "table"
-	local enabled = has_session and bind.enabled == true and bind.missing ~= true
-	local has_chat = type(chat) == "table" and tostring(chat.chatId or "") ~= ""
 	local online = type(status) == "table" and status.online == true
-	local agent_ok = has_session and snap.agent ~= nil and snap.agent.pane ~= nil
-
-	local text = "飞书 ↔ omp"
+	local text = "飞书"
 	local tone = "muted"
 	local value = 0
 	if type(bot) == "table" and bot.configured ~= true then
@@ -443,49 +611,83 @@ function M.build(snap: any): any
 		text = "飞书 · 机器人异常"
 		tone = "warn"
 		value = 0.15
-	elseif not has_session and not has_chat then
-		text = "飞书未绑定"
-		tone = "muted"
-	elseif not has_session then
-		text = "飞书 · 待绑定会话"
-		tone = "warn"
-		value = 0.25
-	elseif bind.missing == true then
-		text = "飞书 ↔ omp · 会话离线"
-		tone = "warn"
-		value = 0.25
-	elseif not enabled then
-		text = "飞书 ↔ omp · 已暂停"
-		tone = "muted"
-		value = 0.2
-	elseif not has_chat then
-		text = "飞书 ↔ omp · 待绑定聊天"
-		tone = "warn"
-		value = 0.35
-	elseif not online then
-		text = "飞书 ↔ omp · 监听离线"
-		tone = "warn"
-		value = 0.3
-	elseif snap.processing == true then
-		text = "飞书 ↔ omp · 处理中"
-		tone = "accent"
-		value = 1
-	elseif pending > 0 then
-		text = "飞书 ↔ omp · 排队 " .. tostring(pending)
-		tone = "accent"
-		value = 0.9
-	elseif not agent_ok then
-		text = "飞书 ↔ omp · 等待会话"
-		tone = "warn"
-		value = 0.3
+	elseif mode == "auto" then
+		local paused = snap.paused == true
+		local session_count = tonumber(snap.sessionCount) or 0
+		if paused then
+			text = "飞书 · 已暂停"
+			tone = "muted"
+			value = 0.2
+		elseif not online then
+			text = "飞书 · 监听离线"
+			tone = "warn"
+			value = 0.3
+		elseif snap.processing == true then
+			text = "飞书 · 处理中"
+			tone = "accent"
+			value = 1
+		elseif pending > 0 then
+			text = "飞书 · 排队 " .. tostring(pending)
+			tone = "accent"
+			value = 0.9
+		elseif session_count > 0 then
+			text = "飞书 · 自动 · " .. tostring(session_count) .. " 会话"
+			tone = "ok"
+			value = 1
+		else
+			text = "飞书 · 自动 · 在线"
+			tone = "ok"
+			value = 1
+		end
 	else
-		text = "飞书 ↔ omp · 在线"
-		tone = "ok"
-		value = 1
-		if type(stats) == "table" and (tonumber(stats.replyCount) or 0) > 0 then
-			local last_reply = stats.lastReply
-			if type(last_reply) == "table" and last_reply.ok == true and tonumber(last_reply.at) ~= nil then
-				text = text .. " · " .. fmt_ago(last_reply.at, snap.now)
+		local has_session = type(bind) == "table"
+		local enabled = has_session and bind.enabled == true and bind.missing ~= true
+		local has_chat = type(chat) == "table" and tostring(chat.chatId or "") ~= ""
+		local agent_ok = has_session and snap.agent ~= nil and snap.agent.pane ~= nil
+		if not has_session and not has_chat then
+			text = "飞书未绑定"
+			tone = "muted"
+		elseif not has_session then
+			text = "飞书 · 待绑定会话"
+			tone = "warn"
+			value = 0.25
+		elseif bind.missing == true then
+			text = "飞书 ↔ omp · 会话离线"
+			tone = "warn"
+			value = 0.25
+		elseif not enabled then
+			text = "飞书 ↔ omp · 已暂停"
+			tone = "muted"
+			value = 0.2
+		elseif not has_chat then
+			text = "飞书 ↔ omp · 待绑定聊天"
+			tone = "warn"
+			value = 0.35
+		elseif not online then
+			text = "飞书 ↔ omp · 监听离线"
+			tone = "warn"
+			value = 0.3
+		elseif snap.processing == true then
+			text = "飞书 ↔ omp · 处理中"
+			tone = "accent"
+			value = 1
+		elseif pending > 0 then
+			text = "飞书 ↔ omp · 排队 " .. tostring(pending)
+			tone = "accent"
+			value = 0.9
+		elseif not agent_ok then
+			text = "飞书 ↔ omp · 等待会话"
+			tone = "warn"
+			value = 0.3
+		else
+			text = "飞书 ↔ omp · 在线"
+			tone = "ok"
+			value = 1
+			if type(stats) == "table" and (tonumber(stats.replyCount) or 0) > 0 then
+				local last_reply = stats.lastReply
+				if type(last_reply) == "table" and last_reply.ok == true and tonumber(last_reply.at) ~= nil then
+					text = text .. " · " .. fmt_ago(last_reply.at, snap.now)
+				end
 			end
 		end
 	end

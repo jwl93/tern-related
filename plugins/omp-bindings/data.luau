@@ -296,6 +296,37 @@ function M.load_lark(lkv: any): any
 			checkedAt = tonumber(b.checkedAt),
 		}
 	end
+	local mode = "auto"
+	if kv.mode == "bound" then
+		mode = "bound"
+	end
+	local sessions: { any } = {}
+	if type(kv.sessions) == "table" then
+		for _, s in pairs(kv.sessions) do
+			if type(s) == "table" and tostring(s.chatId or "") ~= "" then
+				table.insert(sessions, {
+					chatId = tostring(s.chatId),
+					chatType = tostring(s.chatType or ""),
+					pane = tonumber(s.pane),
+					sessionFile = tostring(s.ompSessionFile or s.sessionFile or ""),
+					label = tostring(s.label or ""),
+					cwd = tostring(s.cwd or ""),
+					state = tostring(s.state or ""),
+					online = s.online == true,
+					lastUsedAt = tonumber(s.lastUsedAt),
+					createdAt = tonumber(s.createdAt),
+				})
+			end
+		end
+	end
+	table.sort(sessions, function(a, b)
+		local am = tonumber(a.lastUsedAt) or 0
+		local bm = tonumber(b.lastUsedAt) or 0
+		if am ~= bm then
+			return am > bm
+		end
+		return tostring(a.chatId) < tostring(b.chatId)
+	end)
 	return {
 		bind = bind,
 		chat = chat,
@@ -304,6 +335,11 @@ function M.load_lark(lkv: any): any
 		lastChat = lastChat,
 		stats = stats,
 		bot = bot,
+		mode = mode,
+		paused = kv.paused == true,
+		defaultCwd = tostring(kv.defaultCwd or ""),
+		sessions = sessions,
+		sessionCount = #sessions,
 	}
 end
 
@@ -370,6 +406,28 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 		gh_pending = #gh_kv.pendingTriggers
 	end
 
+	-- In auto mode each Feishu chat maps to its own omp session; index those
+	-- sessions by pane and session file so the config page can label them.
+	local lark_mode = "auto"
+	if type(lark) == "table" and lark.mode == "bound" then
+		lark_mode = "bound"
+	end
+	local lark_auto_by_pane: any = {}
+	local lark_auto_by_file: any = {}
+	if lark_mode == "auto" and type(lark) == "table" and type(lark.sessions) == "table" then
+		for _, s in ipairs(lark.sessions) do
+			if type(s) == "table" then
+				if tonumber(s.pane) ~= nil then
+					lark_auto_by_pane[tonumber(s.pane)] = s
+				end
+				if tostring(s.sessionFile or "") ~= "" then
+					lark_auto_by_file[tostring(s.sessionFile)] = s
+				end
+			end
+		end
+	end
+	local matched_lark_auto: any = {}
+
 	local agents: { any } = {}
 	local matched_gh = false
 	local matched_ssh: any = {}
@@ -401,7 +459,7 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 					serverId = pair.serverId,
 				})
 			end
-			if lark.bind ~= nil and M.lark_matches(raw, lark.bind) then
+			if lark_mode == "bound" and lark.bind ~= nil and M.lark_matches(raw, lark.bind) then
 				matched_lark = true
 				local lark_online = false
 				if type(lark.status) == "table" and lark.status.online == true then
@@ -415,6 +473,30 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 					chatBound = lark.chat ~= nil,
 					pending = lark.pendingCount or 0,
 				})
+			end
+			if lark_mode == "auto" then
+				local auto_s = nil
+				if pane ~= nil and lark_auto_by_pane[pane] ~= nil then
+					auto_s = lark_auto_by_pane[pane]
+				elseif tostring(raw.omp_session_file or "") ~= ""
+					and lark_auto_by_file[tostring(raw.omp_session_file)] ~= nil then
+					auto_s = lark_auto_by_file[tostring(raw.omp_session_file)]
+				end
+				if auto_s ~= nil then
+					matched_lark_auto[auto_s.chatId] = true
+					local lark_online = type(lark.status) == "table" and lark.status.online == true
+					table.insert(bindings, {
+						kind = "lark",
+						auto = true,
+						enabled = lark.paused ~= true and lark_online,
+						missing = false,
+						online = lark_online,
+						chatBound = true,
+						chatId = tostring(auto_s.chatId),
+						chatType = tostring(auto_s.chatType or ""),
+						pending = lark.pendingCount or 0,
+					})
+				end
 			end
 			if wx ~= nil and M.wechat_matches(raw, wx) then
 				matched_wx = true
@@ -467,7 +549,7 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 	if wx ~= nil and not matched_wx and (wx.pane ~= nil or (wx.sessionId ~= nil and wx.sessionId ~= "")) then
 		table.insert(stale, { kind = "wechat", pane = wx.pane, sessionId = wx.sessionId })
 	end
-	if lark.bind ~= nil and not matched_lark then
+	if lark_mode == "bound" and lark.bind ~= nil and not matched_lark then
 		table.insert(stale, {
 			kind = "lark",
 			pane = lark.bind.targetPane,
@@ -507,7 +589,8 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 		gh_pending = gh_pending,
 		ssh_by_omp = ssh_by_omp,
 		wx = wx,
-		has_lark = lark.bind ~= nil,
+		has_lark = (lark_mode == "bound" and lark.bind ~= nil)
+			or (lark_mode == "auto" and (tonumber(lark.sessionCount) or 0) > 0),
 		lark = lark,
 	}
 end
@@ -750,6 +833,15 @@ end
 
 function M.toggle_lark(): (boolean, string?, boolean?, string?)
 	local kv = M.read_sibling_kv("lark-bridge")
+	if kv.mode ~= "bound" then
+		local paused = not (kv.paused == true)
+		kv.paused = paused
+		local ok, err = M.write_sibling_kv("lark-bridge", kv)
+		if not ok then
+			return false, "写入 lark-bridge 失败: " .. tostring(err), nil, nil
+		end
+		return true, nil, not paused, "自动会话"
+	end
 	local bind = kv.bind
 	if type(bind) ~= "table" then
 		return false, "没有可切换的飞书绑定", nil, nil
@@ -765,6 +857,22 @@ function M.toggle_lark(): (boolean, string?, boolean?, string?)
 		return false, "写入 lark-bridge 失败: " .. tostring(err), nil, nil
 	end
 	return true, nil, enable, tostring(bind.label or ("pane " .. tostring(bind.targetPane or "?")))
+end
+
+function M.set_lark_mode(mode: any): (boolean, string?)
+	local next_mode = "auto"
+	if tostring(mode or "") == "bound" then
+		next_mode = "bound"
+	end
+	local kv = M.read_sibling_kv("lark-bridge")
+	kv.mode = next_mode
+	kv.pending = {}
+	kv.inflight = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err)
+	end
+	return true, nil
 end
 
 function M.unbind_lark(): (boolean, string?, boolean?)
@@ -802,6 +910,23 @@ function M.bind_lark_chat(chatId: any, chatType: any?): (boolean, string?)
 		return false, "写入 lark-bridge 失败: " .. tostring(err)
 	end
 	return true, nil
+end
+
+function M.unmap_lark_session(chatId: any): (boolean, string?, boolean?)
+	local cid = tostring(chatId or "")
+	if cid == "" then
+		return false, "缺少飞书聊天 ID", false
+	end
+	local kv = M.read_sibling_kv("lark-bridge")
+	if type(kv.sessions) ~= "table" or kv.sessions[cid] == nil then
+		return true, nil, false
+	end
+	kv.sessions[cid] = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err), false
+	end
+	return true, nil, true
 end
 
 function M.unbind_lark_chat(): (boolean, string?, boolean?)

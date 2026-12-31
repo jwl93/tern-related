@@ -1,6 +1,8 @@
 # 飞书会话桥接
 
-把飞书（Lark）机器人的消息桥接到一个绑定的 omp 会话：在飞书里给机器人发消息，消息会作为提示发送给该 omp 会话；omp 处理完成后的最终回复会被发回原飞书消息（作为回复）。类似 `wechat-bridge`，但由插件自身通过本机 `lark-cli` 事件订阅与消息回复 API 完成，可直接在组件和配置页中管理绑定。
+把飞书（Lark）机器人的消息桥接到 omp 会话：在飞书里给机器人发消息，消息会作为提示发送给对应的 omp 会话；omp 处理完成后的最终回复会被发回原飞书消息（作为回复）。类似 `wechat-bridge`，但由插件自身通过本机 `lark-cli` 事件订阅与消息回复 API 完成，可直接在组件和配置页中管理绑定。
+
+默认是**自动会话模式**：机器人收到的每个飞书聊天（单聊或群聊）都会自动创建 / 复用专属的 omp 会话，不局限在某个固定会话或聊天，任何位置给机器人发消息都会被处理。需要单个固定会话时，可随时切到**固定会话模式**。
 
 ## 前置条件
 
@@ -14,21 +16,29 @@
 
 ## 使用
 
-- 底栏小组件显示 `飞书 ↔ omp · 在线`（或未配置机器人 / 机器人异常 / 未绑定 / 监听离线 / 排队 N 等状态）。
+- 底栏小组件显示 `飞书 · 自动 · 在线`（自动模式）或 `飞书 ↔ omp · 在线`（固定模式），以及未配置机器人 / 机器人异常 / 监听离线 / 排队 N / N 会话等状态。
+- **自动会话模式（默认）**：
+  - 任意飞书聊天给机器人发消息 → 该聊天的第一条消息会用 `cx.agents:start` 在自动工作目录（默认 `$HOME`，卡片「修改」或命令「设置自动会话的新 omp 工作目录…」可改）新建 omp 会话并已提交提示；后续消息复用该聊天对应的会话（`sessions[chatId] = { pane, ompSessionFile, cwd, ... }`）。
+  - 会话被关闭 / 重启后，下一条消息自动重建并更新映射；回复前若原会话仍在，会补充最新 `pane / ompSessionFile`。
+  - 底栏卡片列出「聊天会话 N 个」（聊天 ID 摘要、pane、在线/会话已关闭、状态）；点在线会话可聚焦，点「解除关联」或「清空映射」删除聊天到 omp 会话的对应关系（下一条消息重新创建会话）。
+  - 卡片提供「自动会话 / 固定会话」切换、暂停/开启、重启监听；`omp-bindings` 配置页总览行也提供同样切换。
+- **固定会话模式**：只处理绑定的那个聊天与 omp 会话（下方「绑定当前会话」「绑定飞书聊天」流程）。
 - **配置飞书机器人**：底栏卡片顶部「飞书机器人」区域显示 `lark-cli whoami` 检测出的 App ID、品牌与 bot 就绪状态；点「配置机器人」/「更换机器人」会依次询问品牌（飞书 / Lark）、App ID、App Secret，保存后自动重启事件监听并刷新状态；「解除配置」会先确认，再调用 `lark-cli config remove` 并清空聊天绑定。更换 App ID 时旧聊天绑定也会被清空。`refresh_bot` 每 60 秒检测一次，卡片「刷新」可立即重新检测。
 - **绑定当前会话**：聚焦目标 omp 会话，点击卡片里的「绑定当前会话」。
 - **绑定飞书聊天**：先在飞书给机器人发一条消息（消息会出现在「最近入站」），再点击「绑定最近聊天」；或当 `lastChat` 存在且尚未绑定时，绑定按钮会出现在 `omp-bindings` 配置页里。
-- 插件在后台启动 `lark-cli event consume im.message.receive_v1 --as bot`（无超时；插件重载时关闭 stdin 让 `lark-cli` 优雅退出，避免残留孤儿消费者），收到消息后放入本插件 `kv.json` 的 `pending` 队列；window half 每秒检查队列，调用 `cx.agents:try_ask` 把消息作为提示发给绑定的 omp 会话，用 `cx.agents:wait` 等待回复，再调用 host half `reply` 通过 `lark-cli im +messages-reply` 发回飞书。
-- 忙时（agent `working` / `waiting_input`）不会打断，等空闲再处理；绑定会话关闭超过数个检查周期会自动标记 `missing` 并暂停。
-- 命令面板：`配置飞书机器人…`、`飞书桥接状态…`、`绑定当前 omp 会话到飞书桥接`、`重启飞书事件监听`、`暂停或开启飞书桥接`。
-- `omp-bindings` 配置页也会显示飞书桥接状态，并支持绑定 / 改绑 / 暂停 / 开启 / 解绑会话与聊天。
+- 插件在后台启动 `lark-cli event consume im.message.receive_v1 --as bot`（无超时；插件重载时关闭 stdin 让 `lark-cli` 优雅退出，避免残留孤儿消费者），收到消息后放入本插件 `kv.json` 的 `pending` 队列；window half 每秒检查队列：自动模式走 `cx.agents:start`（新会话）或 `cx.agents:try_ask`（复用会话）；固定模式只处理绑定的聊天与会话。两种模式都用 `cx.agents:wait` 等待最终回复，再调用 host half `reply` 通过 `lark-cli im +messages-reply` 发回原飞书消息。
+- 同一时间只处理一条消息；若对应会话忙（`working` / `waiting_input`），自动模式会短暂退避后再试，不会打断；固定模式绑定会话关闭超过数个检查周期会自动标记 `missing` 并暂停。
+- 命令面板：`配置飞书机器人…`、`飞书桥接状态…`、`切换飞书桥接模式（自动会话 / 固定会话）`、`设置自动会话的新 omp 工作目录…`、`清空自动会话的聊天会话映射…`、`绑定当前 omp 会话到飞书桥接`、`重启飞书事件监听`、`暂停或开启飞书桥接`。
+- `omp-bindings` 配置页也会显示飞书桥接状态与模式：自动模式下可暂停/开启、切到固定模式，并在每个已关联的会话卡片显示对应聊天与「解除关联」；固定模式下可绑定 / 改绑 / 暂停 / 开启 / 解绑会话与聊天。
 
 ## 数据
 
 本插件 `kv.json` 保存：
 
-- `bind`：`{ enabled, targetPane, label, cwd, ompSessionFile, boundAt, missing? }`
-- `chat`：`{ chatId, chatType, boundAt }`
+- `mode`：`"auto"`（默认）或 `"bound"`；`paused`：自动模式下暂停桥接
+- `defaultCwd`：自动模式新建 omp 会话的工作目录（空 = `$HOME`）
+- `sessions`：自动模式的聊天 → omp 会话映射，`{ [chatId] = { chatId, chatType, pane, ompSessionFile, cwd, online, state, createdAt, lastUsedAt } }`
+- `bind` / `chat`：固定会话模式的 omp 会话与飞书聊天绑定（`{ enabled, targetPane, label, cwd, ompSessionFile, boundAt, missing? }` / `{ chatId, chatType, boundAt }`）
 - `lastChat`：最近收到的飞书消息摘要（含 `chatId`、发送者与文本截断）
 - `pending` / `inflight`：待处理及正在处理的消息（最多 30 条）
 - `status`：`lark-cli event consume` 子进程状态（`running`、`ready`、`pid`、`lastError`）
@@ -40,6 +50,8 @@
 ## 已知限制
 
 - 目前处理 `text` / `post` 类型消息；图片、文件、卡片等会被忽略并计入 `ignoredCount`。
-- 飞书事件订阅需要 `lark-cli` 具备长连接事件能力且 bot 已在会话中。
+- 飞书事件订阅需要 `lark-cli` 具备长连接事件能力且 bot 已在会话中。机器人被拉进或私聊的每个会话都能自动接管；但飞书侧仍需应用具备对应权限（读取/回复单聊与群聊消息）。
+- 自动模式每个聊天会话彼此独立；会话之间不共享上下文。首次创建会话依赖 `cx.agents:start`（Tern 的 omp 启动接口）。
+- 自动模式下若同一个聊天在上一条消息仍处理中又发来新消息，新消息会在队列里等待该聊天会话空闲后处理（不会并发打断）。
 - `lark-cli` 不可用、未配置或未授权时，组件显示「未配置机器人 / 监听离线：…」，可先用卡片里的配置流程填写 App ID / App Secret，或按错误提示运行 `lark-cli doctor`。
 - 机器人必须已启用长连接事件订阅（`im.message.receive_v1`）并加入目标会话；插件配置只解决 `lark-cli` 本地凭据，不会替你在飞书开发者后台开启事件订阅或发布应用版本。

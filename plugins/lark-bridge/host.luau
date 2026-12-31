@@ -76,6 +76,26 @@ local function get_status(): any
 	return st
 end
 
+local function get_mode(): string
+	local m = tern.kv.get("mode")
+	if m == "bound" then
+		return "bound"
+	end
+	return "auto"
+end
+
+local function is_paused(): boolean
+	return tern.kv.get("paused") == true
+end
+
+local function get_sessions(): any
+	local s = tern.kv.get("sessions")
+	if type(s) ~= "table" then
+		return {}
+	end
+	return s
+end
+
 local function touch_status(patch: any?): any
 	local st = get_status()
 	if type(patch) == "table" then
@@ -303,12 +323,18 @@ local function enqueue_event(ev: any): any
 	local stats = get_stats()
 	stats.inboundCount = stats.inboundCount + 1
 	stats.lastInboundAt = now_ms()
-	local text = trim(msg.text)
+	-- Feishu renders @mentions as @_user_1 placeholders in text content.
+	local text = trim(string.gsub(tostring(msg.text or ""), "@_user_%d+", ""))
 	local supported = msg.messageType == "text" or msg.messageType == "post"
 	if text == "" or not supported then
 		stats.ignoredCount = stats.ignoredCount + 1
 		write_table("stats", stats)
 		return { ok = true, ignored = true, reason = "unsupported" }
+	end
+	if is_paused() then
+		stats.ignoredCount = stats.ignoredCount + 1
+		write_table("stats", stats)
+		return { ok = true, ignored = true, reason = "paused" }
 	end
 	local now = now_ms()
 	if msg.chatId ~= "" then
@@ -334,14 +360,17 @@ local function enqueue_event(ev: any): any
 			end
 		end
 	end
-	local bind = tern.kv.get("bind")
-	local chat = tern.kv.get("chat")
-	local bound_chat = type(chat) == "table" and msg.chatId ~= "" and tostring(chat.chatId or "") == msg.chatId
-	local active = type(bind) == "table" and bind.enabled == true and bind.missing ~= true
-	if not bound_chat or not active then
-		stats.ignoredCount = stats.ignoredCount + 1
-		write_table("stats", stats)
-		return { ok = true, ignored = true, reason = "unbound" }
+	local mode = get_mode()
+	if mode == "bound" then
+		local bind = tern.kv.get("bind")
+		local chat = tern.kv.get("chat")
+		local bound_chat = type(chat) == "table" and msg.chatId ~= "" and tostring(chat.chatId or "") == msg.chatId
+		local active = type(bind) == "table" and bind.enabled == true and bind.missing ~= true
+		if not bound_chat or not active then
+			stats.ignoredCount = stats.ignoredCount + 1
+			write_table("stats", stats)
+			return { ok = true, ignored = true, reason = "unbound" }
+		end
 	end
 	local pending = tern.kv.get("pending")
 	if type(pending) ~= "table" then
@@ -690,6 +719,7 @@ end
 local function clear_chat_state()
 	write_table("chat", nil)
 	write_table("lastChat", nil)
+	write_table("sessions", nil)
 	write_table("pending", {})
 	write_table("inflight", {})
 	local stats = get_stats()
@@ -1144,6 +1174,14 @@ local function handle_unbind_session(): any
 end
 
 local function handle_toggle_session(): any
+	if get_mode() == "auto" then
+		local paused = not is_paused()
+		write_table("paused", paused)
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		return { ok = true, enabled = not paused, paused = paused, mode = "auto" }
+	end
 	local bind = tern.kv.get("bind")
 	if type(bind) ~= "table" then
 		return { ok = false, error = "没有可切换的飞书绑定" }
@@ -1158,6 +1196,104 @@ local function handle_toggle_session(): any
 		tern.chrome.refresh()
 	end)
 	return { ok = true, enabled = enable, label = tostring(bind.label or "") }
+end
+
+local function handle_set_mode(data: any): any
+	local mode = tostring(data.mode or "")
+	if mode ~= "auto" and mode ~= "bound" then
+		return { ok = false, error = "无效模式" }
+	end
+	write_table("mode", mode)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, mode = mode }
+end
+
+local function handle_set_paused(data: any): any
+	local paused = data.paused == true
+	write_table("paused", paused)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, paused = paused }
+end
+
+local function handle_set_cwd(data: any): any
+	local cwd = trim(tostring(data.cwd or ""))
+	write_table("defaultCwd", cwd)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, cwd = cwd }
+end
+
+local function handle_map_session(data: any): any
+	local chatId = tostring(data.chatId or "")
+	if chatId == "" then
+		return { ok = false, error = "缺少聊天 ID" }
+	end
+	local sessions = get_sessions()
+	local prev = sessions[chatId]
+	if type(prev) ~= "table" then
+		prev = {}
+	end
+	local now = now_ms()
+	local online = prev.online == true
+	if data.online ~= nil then
+		online = data.online == true
+	end
+	local state = tostring(data.state or prev.state or "")
+	local rec = {
+		chatId = chatId,
+		chatType = tostring(data.chatType or prev.chatType or ""),
+		pane = tonumber(data.pane) or tonumber(prev.pane),
+		ompSessionFile = tostring(data.ompSessionFile or prev.ompSessionFile or ""),
+		cwd = tostring(data.cwd or prev.cwd or ""),
+		label = tostring(data.label or prev.label or ""),
+		online = online,
+		state = state,
+		createdAt = tonumber(prev.createdAt) or now,
+		lastUsedAt = now,
+	}
+	sessions[chatId] = rec
+	write_table("sessions", sessions)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, session = rec }
+end
+
+local function handle_unmap_session(data: any): any
+	local chatId = tostring(data.chatId or "")
+	local sessions = get_sessions()
+	local had = sessions[chatId] ~= nil
+	if chatId ~= "" then
+		sessions[chatId] = nil
+		write_table("sessions", sessions)
+	end
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, had = had }
+end
+
+local function handle_clear_sessions(): any
+	local sessions = get_sessions()
+	local count = 0
+	for _ in pairs(sessions) do
+		count = count + 1
+	end
+	write_table("sessions", nil)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, cleared = count }
 end
 
 local function handle_bind_chat(data: any): any
@@ -1291,6 +1427,24 @@ tern.on("message", function(ev, _cx)
 	end
 	if op == "toggle_session" then
 		return handle_toggle_session()
+	end
+	if op == "set_mode" then
+		return handle_set_mode(data)
+	end
+	if op == "set_paused" then
+		return handle_set_paused(data)
+	end
+	if op == "set_cwd" then
+		return handle_set_cwd(data)
+	end
+	if op == "map_session" then
+		return handle_map_session(data)
+	end
+	if op == "unmap_session" then
+		return handle_unmap_session(data)
+	end
+	if op == "clear_sessions" then
+		return handle_clear_sessions()
 	end
 	if op == "bind_chat" then
 		return handle_bind_chat(data)

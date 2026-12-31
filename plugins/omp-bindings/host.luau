@@ -89,6 +89,33 @@ local function lark_status_text(lark: any): string
 	return bridge_text
 end
 
+local function lark_mode_of(lark: any): string
+	if type(lark) == "table" and lark.mode == "bound" then
+		return "bound"
+	end
+	return "auto"
+end
+
+local function lark_auto_text(lark: any): string
+	if type(lark) ~= "table" then
+		return "自动会话 · 未检测到 lark-bridge"
+	end
+	local parts: { string } = { "自动会话" }
+	if lark.paused == true then
+		table.insert(parts, "已暂停")
+	else
+		table.insert(parts, "运行中")
+	end
+	local n = tonumber(lark.sessionCount) or 0
+	table.insert(parts, tostring(n) .. " 个聊天会话")
+	table.insert(parts, lark_status_text(lark))
+	local pending = tonumber(lark.pendingCount) or 0
+	if pending > 0 then
+		table.insert(parts, "排队 " .. tostring(pending))
+	end
+	return table.concat(parts, " · ")
+end
+
 local function state_label(value: any): string
 	local s = tostring(value or "")
 	if s == "working" then
@@ -428,7 +455,24 @@ local function session_card(agent: any, loaded: any, state: any): any
 	local lark_tone = "muted"
 	local lark_buttons: { any } = {}
 	local lark_chat_btn = lark_chat_button(lark)
-	if lark_binding ~= nil then
+	local lark_mode = lark_mode_of(lark)
+	if lark_mode == "auto" then
+		if lark_binding ~= nil and lark_binding.auto == true then
+			local cid = tostring(lark_binding.chatId or "")
+			lark_text = "自动会话 · 聊天 " .. short_id(cid) .. " · " .. lark_status_text(lark)
+			lark_tone = "warning"
+			if lark.paused ~= true and type(lark.status) == "table" and lark.status.online == true then
+				lark_tone = "success"
+			end
+			lark_buttons = {
+				button("解除关联", "lark_unmap:" .. cid, { variant = "quiet", icon = "x" }),
+			}
+		else
+			lark_text = ""
+			lark_tone = "muted"
+		end
+	end
+	if lark_mode == "bound" and lark_binding ~= nil then
 		if lark_binding.missing == true then
 			lark_text = "绑定会话已关闭 · 桥接已暂停"
 			lark_tone = "warning"
@@ -483,12 +527,13 @@ local function session_card(agent: any, loaded: any, state: any): any
 				table.insert(lark_buttons, 1, lark_chat_btn)
 			end
 		end
-	else
+	elseif lark_mode == "bound" then
 		if type(lark.bind) == "table" and lark.bind.targetPane ~= nil then
 			local other = tostring(lark.bind.label or ("pane " .. tostring(lark.bind.targetPane)))
 			lark_text = "未绑定本会话 · 当前绑定「" .. clip(other, 40) .. "」（" .. lark_status_text(lark) .. "）"
 			lark_buttons = {
 				button("改绑到本会话", "lark_bind:" .. tostring(pane), { variant = "primary", icon = "pull" }),
+				button("自动模式", "lark_mode_auto", { variant = "quiet", icon = "repeat" }),
 			}
 		else
 			lark_text = "未绑定 · " .. lark_status_text(lark)
@@ -497,13 +542,16 @@ local function session_card(agent: any, loaded: any, state: any): any
 			end
 			lark_buttons = {
 				button("绑定飞书", "lark_bind:" .. tostring(pane), { variant = "primary", icon = "message" }),
+				button("自动模式", "lark_mode_auto", { variant = "quiet", icon = "repeat" }),
 			}
 		end
 		if lark_chat_btn ~= nil then
 			table.insert(lark_buttons, 1, lark_chat_btn)
 		end
 	end
-	table.insert(body, capability_row("lark", "飞书桥接", lark_text, lark_tone, lark_buttons))
+	if lark_text ~= "" then
+		table.insert(body, capability_row("lark", "飞书桥接", lark_text, lark_tone, lark_buttons))
+	end
 
 	-- WeChat ClawBot (read-only, managed by the external bridge)
 	local wx_text = "未绑定"
@@ -612,7 +660,24 @@ local function overview_card(loaded: any): any
 	local lark_text = "未绑定 omp 会话 · " .. lark_status_text(lark)
 	local lark_tone = "muted"
 	local lark_buttons: { any } = {}
-	if type(lark.bind) == "table" then
+	if lark_mode_of(lark) == "auto" then
+		lark_text = lark_auto_text(lark)
+		lark_tone = "warning"
+		if lark.paused ~= true and type(lark.status) == "table" and lark.status.online == true then
+			lark_tone = "success"
+		end
+		if lark.paused == true then
+			lark_buttons = {
+				button("开启", "lark_toggle", { variant = "primary", icon = "check" }),
+				button("固定模式", "lark_mode_bound", { variant = "quiet", icon = "link" }),
+			}
+		else
+			lark_buttons = {
+				button("暂停", "lark_toggle", { variant = "quiet", icon = "repeat" }),
+				button("固定模式", "lark_mode_bound", { variant = "quiet", icon = "link" }),
+			}
+		end
+	elseif type(lark.bind) == "table" then
 		local label = tostring(lark.bind.label or lark.bind.cwd or ("pane " .. tostring(lark.bind.targetPane or "?")))
 		local parts: { string } = {}
 		if lark.bind.missing == true then
@@ -664,9 +729,11 @@ local function overview_card(loaded: any): any
 			table.insert(lark_buttons, button("解绑聊天", "lark_unbind_chat", { variant = "quiet", icon = "x" }))
 		end
 	end
-	local lark_chat_btn = lark_chat_button(lark)
-	if lark_chat_btn ~= nil then
-		table.insert(lark_buttons, lark_chat_btn)
+	if lark_mode_of(lark) ~= "auto" then
+		local lark_chat_btn = lark_chat_button(lark)
+		if lark_chat_btn ~= nil then
+			table.insert(lark_buttons, lark_chat_btn)
+		end
 	end
 	table.insert(children, capability_row("lark", "飞书桥接", lark_text, lark_tone, lark_buttons))
 
@@ -977,10 +1044,37 @@ local function handle_action(state: any, act: string, cx: any)
 		return
 	end
 
+	if kind == "lark_mode_auto" or kind == "lark_mode_bound" then
+		local mode = "auto"
+		if kind == "lark_mode_bound" then
+			mode = "bound"
+		end
+		local ok, err = data.set_lark_mode(mode)
+		if not ok then
+			set_message(state, "error", tostring(err or "切换飞书桥接模式失败"))
+			return
+		end
+		if mode == "auto" then
+			set_message(state, "success", "已切换到自动会话模式：每个飞书聊天自动创建/复用 omp 会话")
+		else
+			set_message(state, "info", "已切换到固定会话模式：请在下方卡片绑定 omp 会话与飞书聊天")
+		end
+		return
+	end
+
 	if kind == "lark_toggle" then
 		local ok, err, enabled, label = data.toggle_lark()
 		if not ok then
 			set_message(state, "warning", tostring(err or "没有可切换的飞书绑定"))
+			return
+		end
+		local lark = snap.lark or {}
+		if lark_mode_of(lark) == "auto" then
+			if enabled then
+				set_message(state, "success", "已开启飞书自动会话桥接")
+			else
+				set_message(state, "info", "已暂停飞书自动会话桥接")
+			end
 			return
 		end
 		if enabled then
@@ -1018,6 +1112,21 @@ local function handle_action(state: any, act: string, cx: any)
 			return
 		end
 		set_message(state, "success", "已绑定飞书聊天 " .. short_id(last.chatId))
+		return
+	end
+
+	if kind == "lark_unmap" then
+		local cid = tostring(rest or "")
+		local ok, err, had = data.unmap_lark_session(cid)
+		if not ok then
+			set_message(state, "error", tostring(err or "解除飞书聊天会话关联失败"))
+			return
+		end
+		if had then
+			set_message(state, "success", "已解除飞书聊天与 omp 会话的关联（下一条消息将新建会话）")
+		else
+			set_message(state, "info", "该飞书聊天未关联 omp 会话")
+		end
 		return
 	end
 

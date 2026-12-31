@@ -1,8 +1,10 @@
 --!nonstrict
--- Window half: binds an omp session and a Feishu chat, publishes the bridge
--- snapshot for the widget, claims queued Feishu messages from the host half,
--- asks the bound omp session with cx.agents:try_ask, waits for its reply with
--- cx.agents:wait, and sends that reply back through the host half.
+-- Window half: publishes the bridge snapshot for the widget, claims queued
+-- Feishu messages from the host half, and relays them to omp sessions.
+-- In auto mode (default) every Feishu chat gets its own omp session, created
+-- on demand with cx.agents:start. In bound mode the fixed bound chat/session
+-- pair is used with cx.agents:try_ask. Either way the final assistant reply
+-- comes from cx.agents:wait and is sent back through the host half.
 
 local widget = require("./widget")
 
@@ -12,11 +14,13 @@ local MISSING_TICKS = 5
 local BUSY_BACKOFF_MS = 3000
 local WAIT_TIMEOUT_MS = 300000
 local REPLY_MAX_CHARS = 6000
+local MAX_SESSION_VIEW = 25
 
 local snapshot: any = nil
 local snapshot_key = ""
 local processing = false
 local processing_id: any = nil
+local processing_chat: any = nil
 local claiming = false
 local missing_key = ""
 local missing_ticks = 0
@@ -321,7 +325,69 @@ local function build_snapshot(cx: any): any
 		end
 	end
 
+	local mode = "auto"
+	if kv_get("mode") == "bound" then
+		mode = "bound"
+	end
+	local paused = kv_get("paused") == true
+	local default_cwd = trim(kv_get("defaultCwd") or "")
+	if default_cwd == "" then
+		pcall(function()
+			default_cwd = tostring(tern.getenv("HOME") or "")
+		end)
+	end
+	local raw_sessions = kv_get("sessions")
+	local sessions_view: { any } = {}
+	if type(raw_sessions) == "table" then
+		for chat_id, rec in pairs(raw_sessions) do
+			if type(rec) == "table" and tostring(chat_id) ~= "" then
+				table.insert(sessions_view, {
+					chatId = tostring(chat_id),
+					chatType = tostring(rec.chatType or ""),
+					pane = tonumber(rec.pane),
+					ompSessionFile = tostring(rec.ompSessionFile or ""),
+					cwd = tostring(rec.cwd or ""),
+					label = tostring(rec.label or ""),
+					lastUsedAt = tonumber(rec.lastUsedAt) or 0,
+				})
+			end
+		end
+	end
 	local agents = list_agents(cx)
+	for _, rec in ipairs(sessions_view) do
+		local matched = resolve_bound_agent(agents, {
+			targetPane = rec.pane,
+			ompSessionFile = rec.ompSessionFile,
+		})
+		if matched ~= nil then
+			rec.online = true
+			rec.pane = tonumber(matched.pane) or rec.pane
+			rec.title = agent_label(cx, matched)
+			rec.state = state_label(matched.state)
+			rec.stateRaw = tostring(matched.state or "")
+			rec.cwd = tostring(matched.cwd or rec.cwd or "")
+		else
+			rec.online = false
+			rec.title = rec.label
+			rec.state = "会话已关闭"
+			rec.stateRaw = "exited"
+		end
+	end
+	table.sort(sessions_view, function(a, b)
+		if (a.lastUsedAt or 0) ~= (b.lastUsedAt or 0) then
+			return (a.lastUsedAt or 0) > (b.lastUsedAt or 0)
+		end
+		return tostring(a.chatId) < tostring(b.chatId)
+	end)
+	local session_total = #sessions_view
+	if #sessions_view > MAX_SESSION_VIEW then
+		local trimmed = {}
+		for i = 1, MAX_SESSION_VIEW do
+			trimmed[i] = sessions_view[i]
+		end
+		sessions_view = trimmed
+	end
+
 	local bound_agent = nil
 	if bind ~= nil then
 		bound_agent = resolve_bound_agent(agents, bind)
@@ -340,6 +406,11 @@ local function build_snapshot(cx: any): any
 	return {
 		now = now,
 		bot = bot_view,
+		mode = mode,
+		paused = paused,
+		defaultCwd = default_cwd,
+		sessions = sessions_view,
+		sessionCount = session_total,
 		bind = bind,
 		chat = chat,
 		lastChat = last_chat,
@@ -350,6 +421,7 @@ local function build_snapshot(cx: any): any
 		agent = agent_view,
 		processing = processing or inflight_active,
 		processingId = processing_id,
+		processingChat = processing_chat,
 		has_status = type(st) == "table",
 	}
 end
@@ -444,6 +516,7 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 			if processing_id == message_id then
 				processing = false
 				processing_id = nil
+				processing_chat = nil
 			end
 			update_snapshot(cx3 or use_cx, true)
 		end)
@@ -553,8 +626,181 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 	end
 end
 
+local function wait_and_reply(cx: any, item: any, pane: number, chat_id: string)
+	processing = true
+	processing_id = item.messageId
+	processing_chat = chat_id
+	update_snapshot(cx, true)
+	local okWait, wait_or_err = pcall(function()
+		return cx.agents:wait(pane, { timeout = WAIT_TIMEOUT_MS })
+	end)
+	if not okWait then
+		send_reply_and_ack(cx, item, "⚠️ omp 会话处理失败：" .. clip(wait_or_err, 200))
+		return
+	end
+	wait_or_err:next(function(text, wait_err, cx3)
+		local done_cx = cx3 or cx
+		local agents = list_agents(done_cx)
+		for _, a in ipairs(agents) do
+			if tonumber(a.pane) == pane then
+				local file = tostring(a.omp_session_file or "")
+				send_host(done_cx, {
+					op = "map_session",
+					chatId = chat_id,
+					pane = pane,
+					ompSessionFile = file,
+					cwd = tostring(a.cwd or ""),
+					online = true,
+					state = state_label(a.state),
+				}, nil)
+				break
+			end
+		end
+		if wait_err ~= nil then
+			send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(wait_err, 240))
+			return
+		end
+		send_reply_and_ack(done_cx, item, tostring(text or ""))
+	end)
+end
+
+local function process_auto(cx: any, snap: any)
+	if claiming or processing then
+		return
+	end
+	if snap.paused == true then
+		return
+	end
+	if (tonumber(snap.pendingCount) or 0) == 0 then
+		return
+	end
+	local now = now_ms()
+	if now < backoff_until then
+		return
+	end
+	claiming = true
+	local worker = "w" .. tostring(cx:window_key())
+	send_host(cx, { op = "claim", worker = worker }, function(answer, err, cx2)
+		claiming = false
+		if err ~= nil or type(answer) ~= "table" or type(answer.item) ~= "table" then
+			return
+		end
+		local item = answer.item
+		local target_cx = cx2 or cx
+		local chat_id = tostring(item.chatId or "")
+		if chat_id == "" then
+			send_host(target_cx, { op = "ack", messageId = item.messageId }, nil)
+			return
+		end
+		local sessions = kv_get("sessions")
+		local rec = nil
+		if type(sessions) == "table" then
+			rec = sessions[chat_id]
+		end
+		local agents = list_agents(target_cx)
+		local agent = nil
+		if type(rec) == "table" then
+			agent = resolve_bound_agent(agents, {
+				targetPane = rec.pane,
+				ompSessionFile = rec.ompSessionFile,
+			})
+			if agent == nil then
+				-- The mapped session is gone (pane closed / restarted): drop the
+				-- mapping and create a fresh session for this chat below.
+				send_host(target_cx, { op = "unmap_session", chatId = chat_id }, nil)
+			end
+		end
+		local chat = { chatId = chat_id, chatType = tostring(item.chatType or "") }
+		if agent ~= nil then
+			local state = tostring(agent.state or "")
+			if state == "working" or state == "waiting_input" then
+				backoff_until = now_ms() + BUSY_BACKOFF_MS
+				send_host(target_cx, { op = "release", worker = worker }, nil)
+				return
+			end
+			local ok, result = pcall(function()
+				return target_cx.agents:try_ask(agent.pane, build_prompt(item, chat))
+			end)
+			if not ok then
+				send_host(target_cx, { op = "unmap_session", chatId = chat_id }, nil)
+				send_host(target_cx, { op = "release", worker = worker }, nil)
+				notify_once(target_cx, "ask:" .. tostring(item.messageId), "error", "向 omp 会话发送飞书消息失败", clip(result, 160))
+				update_snapshot(target_cx, true)
+				return
+			end
+			local status = type(result) == "table" and tostring(result.status or "") or ""
+			if status == "accepted" or status == "queued" then
+				wait_and_reply(target_cx, item, tonumber(agent.pane), chat_id)
+			elseif status == "exited" then
+				send_host(target_cx, { op = "unmap_session", chatId = chat_id }, nil)
+				send_host(target_cx, { op = "release", worker = worker }, nil)
+				update_snapshot(target_cx, true)
+			else
+				backoff_until = now_ms() + BUSY_BACKOFF_MS
+				send_host(target_cx, { op = "release", worker = worker }, nil)
+				update_snapshot(target_cx, true)
+			end
+			return
+		end
+		-- First message for this chat (or its session is gone): start a new omp
+		-- session with the prompt already submitted. cx.agents:start submits the
+		-- prompt itself, so no separate try_ask is needed.
+		local cwd = trim(snap.defaultCwd or "")
+		if cwd == "" then
+			local home = ""
+			pcall(function()
+				home = tostring(tern.getenv("HOME") or "")
+			end)
+			cwd = home
+		end
+		if cwd == "" then
+			cwd = "/"
+		end
+		local okStart, started = pcall(function()
+			return target_cx.agents:start({
+				prompt = build_prompt(item, chat),
+				cwd = cwd,
+				how = "tab",
+			})
+		end)
+		local pane = nil
+		if okStart then
+			pane = tonumber(started)
+			if pane == nil and type(started) == "table" then
+				pane = tonumber(started.pane)
+			end
+		end
+		if pane == nil then
+			backoff_until = now_ms() + BUSY_BACKOFF_MS
+			send_host(target_cx, { op = "release", worker = worker }, nil)
+			local reason = "start() 未返回 pane"
+			if not okStart then
+				reason = tostring(started)
+			end
+			notify_once(target_cx, "start:" .. chat_id, "error", "无法为飞书聊天创建 omp 会话", clip(reason, 160))
+			update_snapshot(target_cx, true)
+			return
+		end
+		send_host(target_cx, {
+			op = "map_session",
+			chatId = chat_id,
+			chatType = chat.chatType,
+			pane = pane,
+			cwd = cwd,
+		}, nil)
+		wait_and_reply(target_cx, item, pane, chat_id)
+	end)
+end
+
 local function step(cx: any)
 	local snap = update_snapshot(cx)
+	if snap.mode ~= "bound" then
+		last_bound_key = ""
+		missing_ticks = 0
+		missing_marked_key = ""
+		process_auto(cx, snap)
+		return
+	end
 	local bind = snap.bind
 	local agent = snap.agent
 	local agents = nil
@@ -776,7 +1022,139 @@ local function refresh_bot_now(cx: any)
 	end, 20000)
 end
 
-local function handle_action(cx: any, act: string)
+local function set_cwd_flow(cx: any)
+	local current = trim(kv_get("defaultCwd") or "")
+	if current == "" then
+		pcall(function()
+			current = tostring(tern.getenv("HOME") or "")
+		end)
+	end
+	cx:prompt({
+		placeholder = "自动会话的新 omp 工作目录",
+		icon = "folder",
+		action = "保存目录",
+		value = current,
+	}):next(function(cwd, _err, cx2)
+		if cx2 == nil or cwd == nil then
+			return
+		end
+		local value = trim(cwd)
+		send_host(cx2, { op = "set_cwd", cwd = value }, function(answer, err, cx3)
+			local use_cx = cx3 or cx2
+			if err ~= nil then
+				toast(use_cx, "error", "保存新会话目录失败", clip(err, 160))
+			elseif type(answer) == "table" and answer.ok == true then
+				if value == "" then
+					toast(use_cx, "info", "已清空新会话目录", "将使用当前用户主目录")
+				else
+					toast(use_cx, "success", "已保存新会话目录", clip(value, 120))
+				end
+			end
+			update_snapshot(use_cx, true)
+		end)
+	end)
+end
+
+local function clear_sessions_flow(cx: any)
+	cx:pick({
+		placeholder = "清空聊天会话映射",
+		icon = "warning",
+		action = "确认",
+		items = {
+			{ label = "取消", detail = "保留聊天与会话的对应关系", value = false, current = true },
+			{ label = "确认清空", detail = "只删除映射；已打开的 omp 会话不受影响", value = true },
+		},
+	}):next(function(item, _err, cx2)
+		if item == nil or cx2 == nil or item.value ~= true then
+			return
+		end
+		send_host(cx2, { op = "clear_sessions" }, function(answer, err, cx3)
+			local use_cx = cx3 or cx2
+			if err ~= nil then
+				toast(use_cx, "error", "清空会话映射失败", clip(err, 160))
+			elseif type(answer) == "table" and answer.ok == true then
+				toast(use_cx, "success", "已清空 " .. tostring(tonumber(answer.cleared) or 0) .. " 个聊天会话映射")
+			end
+			update_snapshot(use_cx, true)
+		end)
+	end)
+end
+
+local function focus_chat_session(cx: any, row: string)
+	local chat_id = string.match(row, "^chat:(.+)$")
+	if chat_id == nil then
+		return
+	end
+	local snap = update_snapshot(cx, true)
+	for _, s in ipairs(snap.sessions or {}) do
+		if tostring(s.chatId) == chat_id and s.online == true and s.pane ~= nil then
+			local ok = pcall(function()
+				cx.layout:focus(s.pane)
+			end)
+			if ok then
+				return
+			end
+			toast(cx, "warning", "无法聚焦该 omp 会话", "对应的会话可能已关闭")
+			return
+		end
+	end
+	toast(cx, "warning", "该聊天没有可聚焦的 omp 会话", "发送新消息后会重新创建")
+end
+
+local function reset_chat_session(cx: any, row: string)
+	local chat_id = string.match(row, "^chat:(.+)$")
+	if chat_id == nil then
+		return
+	end
+	send_host(cx, { op = "unmap_session", chatId = chat_id }, function(_answer, err, cx2)
+		local use_cx = cx2 or cx
+		if err ~= nil then
+			toast(use_cx, "error", "重置聊天会话失败", clip(err, 160))
+		else
+			toast(use_cx, "success", "已重置该聊天的会话映射", "下一条消息会创建新会话")
+		end
+		update_snapshot(use_cx, true)
+	end)
+end
+
+local function handle_action(cx: any, act: string, row: string?)
+	row = row or ""
+	if act == "mode_auto" or act == "mode_bound" then
+		local mode = "auto"
+		if act == "mode_bound" then
+			mode = "bound"
+		end
+		send_host(cx, { op = "set_mode", mode = mode }, function(answer, err, cx2)
+			local use_cx = cx2 or cx
+			if err ~= nil then
+				toast(use_cx, "error", "切换飞书桥接模式失败", clip(err, 160))
+			elseif type(answer) == "table" and answer.ok == true then
+				if mode == "auto" then
+					toast(use_cx, "success", "已切换到自动会话模式", "每个飞书聊天会自动创建/复用 omp 会话")
+				else
+					toast(use_cx, "info", "已切换到固定会话模式", "在卡片里绑定 omp 会话与飞书聊天")
+				end
+			end
+			update_snapshot(use_cx, true)
+		end)
+		return
+	end
+	if act == "set_cwd" then
+		set_cwd_flow(cx)
+		return
+	end
+	if act == "clear_sessions" then
+		clear_sessions_flow(cx)
+		return
+	end
+	if act == "focus_session" then
+		focus_chat_session(cx, row)
+		return
+	end
+	if act == "reset_session" then
+		reset_chat_session(cx, row)
+		return
+	end
 	if act == "bind_current" then
 		bind_current(cx)
 		return
@@ -892,7 +1270,7 @@ end
 
 tern.chrome.widget("bridge", {
 	name = "飞书会话桥接",
-	description = "查看飞书（Lark）机器人与当前 omp 会话的绑定关系：绑定/解绑会话与聊天、暂停/开启、监听状态、队列与最近消息；点击卡片可操作",
+	description = "飞书（Lark）机器人消息桥接到 omp：自动模式下每个聊天对应一个 omp 会话，也可切换固定会话；查看监听状态、队列与最近消息",
 	icon = "message",
 	styles = { "text" },
 	render = function(_pane)
@@ -908,7 +1286,7 @@ tern.on("widget_action", function(ev, cx)
 	if act == "" then
 		act = tostring(ev.row or "")
 	end
-	handle_action(cx, act)
+	handle_action(cx, act, tostring(ev.row or ""))
 	return true
 end)
 
@@ -920,19 +1298,26 @@ tern.command({
 	icon = "message",
 	run = function(cx)
 		local snap = update_snapshot(cx, true)
-		if snap.bind == nil then
-			toast(cx, "info", "飞书桥接未绑定 omp 会话", "在底栏飞书卡片中点击「绑定当前会话」")
-			return
-		end
-		local label = ""
-		if type(snap.bind) == "table" then
-			label = tostring(snap.bind.label or ("pane " .. tostring(snap.bind.targetPane or "?")))
-		end
-		local parts = { "会话：" .. label }
-		if snap.chat ~= nil then
-			table.insert(parts, "聊天：" .. clip(snap.chat.chatId or "", 20))
+		local parts = {}
+		if snap.mode == "bound" then
+			table.insert(parts, "模式：固定会话")
+			if snap.bind == nil then
+				table.insert(parts, "会话：未绑定")
+			else
+				local label = tostring(snap.bind.label or ("pane " .. tostring(snap.bind.targetPane or "?")))
+				table.insert(parts, "会话：" .. label)
+			end
+			if snap.chat ~= nil then
+				table.insert(parts, "聊天：" .. clip(snap.chat.chatId or "", 20))
+			else
+				table.insert(parts, "聊天：未绑定")
+			end
 		else
-			table.insert(parts, "聊天：未绑定")
+			table.insert(parts, "模式：自动会话")
+			if snap.paused == true then
+				table.insert(parts, "已暂停")
+			end
+			table.insert(parts, "聊天会话 " .. tostring(tonumber(snap.sessionCount) or 0) .. " 个")
 		end
 		if type(snap.status) == "table" and snap.status.online == true then
 			table.insert(parts, "监听在线")
@@ -956,9 +1341,50 @@ tern.command({
 })
 
 tern.command({
+	id = "toggle_mode",
+	title = "切换飞书桥接模式（自动会话 / 固定会话）",
+	description = "自动会话：每个飞书聊天自动创建/复用 omp 会话；固定会话：只处理绑定的聊天与会话",
+	group = "飞书桥接",
+	icon = "repeat",
+	run = function(cx)
+		local mode = "auto"
+		if kv_get("mode") == "bound" then
+			mode = "bound"
+		end
+		if mode == "bound" then
+			handle_action(cx, "mode_auto")
+		else
+			handle_action(cx, "mode_bound")
+		end
+	end,
+})
+
+tern.command({
+	id = "set_cwd",
+	title = "设置自动会话的新 omp 工作目录…",
+	description = "飞书聊天首次创建 omp 会话时使用的工作目录",
+	group = "飞书桥接",
+	icon = "folder",
+	run = function(cx)
+		set_cwd_flow(cx)
+	end,
+})
+
+tern.command({
+	id = "clear_sessions",
+	title = "清空自动会话的聊天会话映射…",
+	description = "删除聊天与 omp 会话的对应关系；下一条消息重新创建会话",
+	group = "飞书桥接",
+	icon = "trash",
+	run = function(cx)
+		clear_sessions_flow(cx)
+	end,
+})
+
+tern.command({
 	id = "bind_current",
 	title = "绑定当前 omp 会话到飞书桥接",
-	description = "把当前聚焦的 omp 会话绑定为飞书消息的处理会话",
+	description = "固定会话模式：把当前聚焦的 omp 会话绑定为飞书消息的处理会话",
 	group = "飞书桥接",
 	icon = "message",
 	run = bind_current,
