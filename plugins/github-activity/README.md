@@ -31,6 +31,7 @@ tern plugin install github.com/jwl93/tern-related/plugins/github-activity
 4. 可以随时「暂停」「开启」「重新绑定」或「解绑」；绑定会话关闭后自动暂停，等重新绑定后继续。
 5. 只触发首次安装后新出现或更新的通知；首次拉取只建立基线，不会把已有未读全部发给会话。队列最多保留 20 条，同一线程更新会合并成最新一条；会话正忙时会等待空闲后再发送。
 6. 实现上把 host half 负责的通知轮询 / 入队、window half 负责的绑定 UI / 发送解耦；host half 仍是通知队列的唯一写入方，window half 通过 `hosts:send` 领取并投递。
+7. 飞书推送（0.3.0）：若绑定的 omp 会话属于飞书桥接的某个聊天（自动模式 `lark-bridge/kv.json` 的 `sessions[chatId].pane/ompSessionFile`，或固定模式绑定的 `bind.targetPane` + `chat.chatId`），通知不再直接 `try_ask`，而是把解读 prompt 写入 `lark-bridge/inbox/<id>.json`；lark-bridge 轮询后作为该聊天的一条消息入队（`kind="github_notification"`），由 omp 会话解读并用 `im +messages-send` 直接回复到飞书聊天。先在 Tern 里聚焦飞书桥接对应的那个 omp 会话，打开 GitHub 动态卡片点「绑定当前会话」即可启用。
 
 ## 需要的环境
 

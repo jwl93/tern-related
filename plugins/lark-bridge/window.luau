@@ -478,7 +478,9 @@ local function build_prompt(item: any, chat: any): string
 	local lines = {
 		item.kind == "card_action"
 			and "你正在通过 Tern 的飞书桥接收到一条来自飞书交互卡片回调的消息（用户在卡片上做了选择/提交）。"
-			or "你正在通过 Tern 的飞书桥接接收一条飞书消息。",
+			or item.kind == "github_notification"
+				and "你正在通过 Tern 的飞书桥接收到一条 GitHub 活动通知（github-activity 插件自动推送，不是用户手打的）。请按通知要求直接解读，回复会发到飞书聊天。"
+				or "你正在通过 Tern 的飞书桥接接收一条飞书消息。",
 		"聊天：" .. chat_id .. "（" .. chat_type .. "）",
 		"发送者：" .. sender,
 		"消息内容：",
@@ -712,7 +714,7 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 			finish_all(use_cx)
 			return
 		end
-		local payload: any = { op = "reply", messageId = message_id, text = tostring(step.text or "") }
+		local payload: any = { op = "reply", messageId = message_id, chatId = tostring(item.chatId or ""), text = tostring(step.text or "") }
 		if step.card ~= nil then
 			payload.card = step.card
 		end

@@ -724,7 +724,7 @@ local function remove_processing_reaction(messageId: string)
 end
 
 local function add_processing_reaction(messageId: string)
-	if messageId == "" or not reaction_enabled() then
+	if messageId == "" or string.sub(messageId, 1, 3) ~= "om_" or not reaction_enabled() then
 		return
 	end
 	local reactions = get_reactions()
@@ -822,6 +822,97 @@ local function cleanup_reactions()
 			end
 		end
 	end
+end
+
+-- Inbox: other plugins (e.g. github-activity) drop JSON files into
+-- <plugin data>/inbox/<id>.json = { chatId, text, kind?, senderId? }.
+-- Picked up here, queued like an inbound message for that chat and delivered
+-- with `+messages-send --chat-id` (there is no source message to reply to).
+local INBOX_POLL_MS = 3000
+
+local function inbox_dir(): string
+	if type(tern.plugin) == "table" and type(tern.plugin.data) == "string" and tern.plugin.data ~= "" then
+		return tern.plugin.data .. "/inbox"
+	end
+	return ""
+end
+
+local function process_inbox()
+	if is_paused() then
+		return
+	end
+	local dir = inbox_dir()
+	if dir == "" then
+		return
+	end
+	local ok, names = pcall(tern.fs.list, dir)
+	if not ok or type(names) ~= "table" then
+		return
+	end
+	local changed = false
+	for _, name in ipairs(names) do
+		local fname = tostring(name)
+		if string.sub(fname, -5) == ".json" then
+			local path = dir .. "/" .. fname
+			local rok, text = pcall(tern.fs.read, path, 65536)
+			pcall(tern.fs.remove, path)
+			if rok and type(text) == "string" then
+				local dok, obj = pcall(tern.json.decode, text)
+				if dok and type(obj) == "table" then
+					local chatId = tostring(obj.chatId or "")
+					local body = trim(tostring(obj.text or ""))
+					if chatId ~= "" and body ~= "" then
+						local accept = true
+						if get_mode() == "bound" then
+							local chat = tern.kv.get("chat")
+							accept = type(chat) == "table" and tostring(chat.chatId or "") == chatId
+						end
+						if accept then
+							local pending = tern.kv.get("pending")
+							if type(pending) ~= "table" then
+								pending = {}
+							end
+							table.insert(pending, {
+								messageId = "inbox:" .. clip(tostring(obj.id or string.gsub(fname, "%.json$", "")), 80),
+								chatId = chatId,
+								chatType = tostring(obj.chatType or "p2p"),
+								senderId = tostring(obj.senderId or "plugin"),
+								text = clip(body, 6000),
+								receivedAt = now_ms(),
+								kind = tostring(obj.kind or "inbox"),
+							})
+							local stats = get_stats()
+							while #pending > MAX_PENDING do
+								table.remove(pending, 1)
+								stats.droppedCount = stats.droppedCount + 1
+							end
+							write_table("pending", pending)
+							stats.inboundCount = stats.inboundCount + 1
+							stats.queuedCount = #pending
+							write_table("stats", stats)
+							changed = true
+						end
+					end
+				end
+			end
+		end
+	end
+	if changed then
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+	end
+end
+
+local function inbox_tick()
+	if stopping then
+		return
+	end
+	local ok, err = pcall(process_inbox)
+	if not ok then
+		tern.log.warn("lark-bridge: inbox poll failed: " .. tostring(err))
+	end
+	tern.timer(INBOX_POLL_MS, inbox_tick)
 end
 
 local function heartbeat()
@@ -1156,6 +1247,8 @@ end
 
 local function run_reply(ev: any, data: any)
 	local messageId = tostring(data.messageId or "")
+	local chatId = tostring(data.chatId or "")
+	local direct_chat = chatId ~= "" and string.sub(messageId, 1, 6) == "inbox:"
 	local text = trim(data.text or "")
 	local card = data.card
 	local file_ref = trim(data.file or "")
@@ -1177,13 +1270,24 @@ local function run_reply(ev: any, data: any)
 	end
 	local content = clip(text, REPLY_MAX_CHARS)
 	local function build_argv(extra: { string }): { string }
-		local argv: { string } = {
-			lark_bin(),
-			"im",
-			"+messages-reply",
-			"--message-id",
-			messageId,
-		}
+		local argv: { string }
+		if direct_chat then
+			argv = {
+				lark_bin(),
+				"im",
+				"+messages-send",
+				"--chat-id",
+				chatId,
+			}
+		else
+			argv = {
+				lark_bin(),
+				"im",
+				"+messages-reply",
+				"--message-id",
+				messageId,
+			}
+		end
 		for _, v in ipairs(extra) do
 			table.insert(argv, v)
 		end
@@ -2380,5 +2484,6 @@ end
 start_consumer()
 start_card_consumer()
 tern.timer(HEARTBEAT_MS, heartbeat)
+tern.timer(INBOX_POLL_MS, inbox_tick)
 refresh_bot(false)
 tern.timer(BOT_REFRESH_MS, bot_tick)

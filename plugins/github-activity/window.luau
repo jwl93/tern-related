@@ -280,6 +280,79 @@ local function build_prompt(item: any): string
 	return table.concat(lines, "\n")
 end
 
+-- Feishu delivery: when the bound omp session is a lark-bridge chat session,
+-- drop the notification into lark-bridge's inbox so it arrives in the Feishu
+-- chat (lark-bridge then answers the session and sends the interpretation back).
+local function sibling_dir(id: string): string
+	local data = ""
+	if type(tern.plugin) == "table" and type(tern.plugin.data) == "string" then
+		data = tern.plugin.data
+	end
+	local parent = string.match(data, "^(.*)[/\\][^/\\]+[/\\]*$")
+	if parent == nil then
+		return "."
+	end
+	return parent .. "/" .. id
+end
+
+local function lark_chat_for_agent(agent: any): string?
+	local ok, text = pcall(tern.fs.read, sibling_dir("lark-bridge") .. "/kv.json", 524288)
+	if not ok or type(text) ~= "string" or text == "" then
+		return nil
+	end
+	local dok, kv = pcall(tern.json.decode, text)
+	if not dok or type(kv) ~= "table" then
+		return nil
+	end
+	local pane = tonumber(agent.pane)
+	if pane == nil then
+		return nil
+	end
+	local sf = tostring(agent.ompSessionFile or "")
+	local sessions = kv.sessions
+	if type(sessions) == "table" then
+		for chat_id, s in pairs(sessions) do
+			if type(s) == "table" then
+				local spane = tonumber(s.pane)
+				local ssf = tostring(s.ompSessionFile or "")
+				if (spane ~= nil and spane == pane) or (sf ~= "" and ssf == sf) then
+					return tostring(chat_id)
+				end
+			end
+		end
+	end
+	if type(kv.bind) == "table" and kv.bind.enabled == true and kv.bind.missing ~= true then
+		local target = tonumber(kv.bind.targetPane)
+		local chat = kv.chat
+		if target == pane and type(chat) == "table" and tostring(chat.chatId or "") ~= "" then
+			return tostring(chat.chatId)
+		end
+	end
+	return nil
+end
+
+local function push_lark_inbox(chat_id: string, text: string): (boolean, string?)
+	local dir = sibling_dir("lark-bridge") .. "/inbox"
+	local mkdir_ok, mkdir_err = pcall(tern.fs.mkdir, dir)
+	if not mkdir_ok then
+		return false, tostring(mkdir_err)
+	end
+	local id = string.format("%d-%06d", os.time(), math.random(0, 999999))
+	local payload = {
+		id = id,
+		kind = "github_notification",
+		chatId = chat_id,
+		senderId = "github-activity",
+		text = text,
+		at = os.time(),
+	}
+	local write_ok, write_err = pcall(tern.fs.write, dir .. "/" .. id .. ".json", tern.json.encode(payload, true) .. "\n")
+	if not write_ok then
+		return false, tostring(write_err)
+	end
+	return true, nil
+end
+
 local function remember_trigger(item: any, agent: any, bind: any, status: string)
 	kv_set("lastTrigger", {
 		at = os.time(),
@@ -313,6 +386,18 @@ local function process_queue(cx: any, bind: any, agent: any)
 			return
 		end
 		local item = answer.item
+		local chat_id = lark_chat_for_agent(agent)
+		if chat_id ~= nil and chat_id ~= "" then
+			local pushed, push_err = push_lark_inbox(chat_id, build_prompt(item))
+			if pushed then
+				remember_trigger(item, agent, bind, "feishu")
+				tern.chrome.refresh()
+				return
+			end
+			pcall(function()
+				cx2:toast("warning", "飞书推送失败，改为直接发到会话", clip(push_err, 120))
+			end)
+		end
 		local ok, result = pcall(function()
 			return cx2.agents:try_ask(agent.pane, build_prompt(item))
 		end)
