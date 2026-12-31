@@ -1,0 +1,8 @@
+schema = 1
+id = "lark-bridge"
+name = "飞书会话桥接"
+version = "0.1.0"
+description = "将飞书（Lark）机器人消息桥接到绑定的 omp 会话：通过本机 lark-cli 订阅事件，把消息投递给会话并把最终回复发回飞书。"
+icon = "message"
+host = "host.luau"
+window = "window.luau"

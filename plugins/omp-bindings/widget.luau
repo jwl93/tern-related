@@ -97,6 +97,58 @@ local function add_binding_rows(rows: { any }, agent: any)
 					{ id = "ssh_unpair", label = "解除配对" },
 				},
 			})
+		elseif b.kind == "lark" then
+			local text = "已暂停"
+			local tone = "muted"
+			local actions: { any } = {}
+			if b.missing == true then
+				text = "绑定会话已关闭 · 已暂停"
+				tone = "warn"
+				actions = {
+					{ id = "lark_bind", label = "重新绑定" },
+					{ id = "lark_unbind", label = "解绑" },
+				}
+			elseif b.enabled == true then
+				local parts = { "已启用" }
+				if b.online == true then
+					table.insert(parts, "监听在线")
+				else
+					table.insert(parts, "监听离线")
+				end
+				if b.chatBound == true then
+					table.insert(parts, "飞书聊天已绑定")
+				else
+					table.insert(parts, "待绑定飞书聊天")
+				end
+				local pending = tonumber(b.pending) or 0
+				if pending > 0 then
+					table.insert(parts, "排队 " .. tostring(pending))
+				end
+				text = table.concat(parts, " · ")
+				tone = "ok"
+				if b.chatBound ~= true or b.online ~= true then
+					tone = "warn"
+				end
+				actions = {
+					{ id = "lark_toggle", label = "暂停" },
+					{ id = "lark_unbind", label = "解绑" },
+				}
+			else
+				text = "已暂停"
+				tone = "muted"
+				actions = {
+					{ id = "lark_toggle", label = "开启" },
+					{ id = "lark_bind", label = "重新绑定" },
+					{ id = "lark_unbind", label = "解绑" },
+				}
+			end
+			table.insert(rows, {
+				id = "lark:" .. tostring(agent.pane),
+				label = "飞书桥接",
+				text = text,
+				tone = tone,
+				actions = actions,
+			})
 		elseif b.kind == "wechat" then
 			local online = b.online == true
 			local wx_text = "离线"
@@ -139,7 +191,7 @@ function M.build(snap: any): any
 	table.insert(rows, {
 		id = "open",
 		label = "配置页面",
-		text = "打开所有 omp 绑定能力的配置页（GitHub / SSH / 微信）",
+		text = "打开所有 omp 绑定能力的配置页（GitHub / SSH / 飞书 / 微信）",
 		tone = "accent",
 		actions = { { id = "open", label = "打开配置" } },
 	})
@@ -211,6 +263,15 @@ function M.build(snap: any): any
 					text = "目标 omp pane 不在线 · 终端 " .. tostring(item.terminal or "?"),
 					tone = "warn",
 					actions = { { id = "ssh_unpair", label = "解除配对" } },
+				})
+			elseif item.kind == "lark" then
+				local label = tostring(item.label or ("pane " .. tostring(item.pane or "?")))
+				table.insert(rows, {
+					id = "stale_lark",
+					label = "飞书桥接",
+					text = "目标会话不在线 · " .. clip(label, 70),
+					tone = "warn",
+					actions = { { id = "lark_unbind", label = "解绑" } },
 				})
 			elseif item.kind == "wechat" then
 				table.insert(rows, {

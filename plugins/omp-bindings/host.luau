@@ -2,8 +2,8 @@
 -- Host half: the binding configuration block opened by the widget/command.
 -- It reads the window half's published omp session snapshot plus sibling
 -- plugin data, renders every binding capability (GitHub auto-interpret, SSH
--- terminal pairing, WeChat ClawBot), and writes the sibling plugin kv.json
--- files only when the user clicks an action.
+-- terminal pairing, Lark/Feishu bridge, WeChat ClawBot), and writes the sibling
+-- plugin kv.json files only when the user clicks an action.
 
 local data = require("./data")
 local ui = tern.ui
@@ -24,6 +24,35 @@ local function toast(cx: any, level: string, text: string, sub: string?)
 	pcall(function()
 		cx:toast(level, text, sub)
 	end)
+end
+
+local function short_id(value: any): string
+	local s = tostring(value or "")
+	if #s <= 18 then
+		return s
+	end
+	return string.sub(s, 1, 12) .. "…" .. string.sub(s, #s - 3)
+end
+
+local function lark_status_text(lark: any): string
+	if type(lark) ~= "table" or type(lark.status) ~= "table" then
+		return "未检测到 lark-bridge 状态"
+	end
+	local st = lark.status
+	if st.online == true then
+		return "监听在线"
+	end
+	if st.starting == true then
+		return "监听连接中"
+	end
+	local err = tostring(st.lastError or "")
+	if err ~= "" then
+		return "监听离线：" .. clip(err, 40)
+	end
+	if st.running == true then
+		return "监听启动中"
+	end
+	return "监听离线"
 end
 
 local function state_label(value: any): string
@@ -71,6 +100,25 @@ local function button(text: string, act: string, props: any?): any
 		end
 	end
 	return ui.button(text, p)
+end
+
+local function lark_chat_button(lark: any): any
+	if type(lark) ~= "table" or type(lark.lastChat) ~= "table" then
+		return nil
+	end
+	local last_id = tostring(lark.lastChat.chatId or "")
+	if last_id == "" then
+		return nil
+	end
+	local chat = lark.chat
+	if type(chat) == "table" and tostring(chat.chatId or "") == last_id then
+		return nil
+	end
+	local label = "绑定飞书聊天"
+	if type(chat) == "table" then
+		label = "改绑最近聊天"
+	end
+	return button(label, "lark_bind_chat", { variant = "quiet", icon = "message" })
 end
 
 local function capability_row(key: string, label: string, text: string, tone: string, buttons: any): any
@@ -248,12 +296,15 @@ local function session_card(agent: any, loaded: any, state: any): any
 
 	local gh_binding = nil
 	local ssh_binding = nil
+	local lark_binding = nil
 	local wx_binding = nil
 	for _, b in ipairs(agent.bindings or {}) do
 		if b.kind == "github" then
 			gh_binding = b
 		elseif b.kind == "ssh" then
 			ssh_binding = b
+		elseif b.kind == "lark" then
+			lark_binding = b
 		elseif b.kind == "wechat" then
 			wx_binding = b
 		end
@@ -336,6 +387,89 @@ local function session_card(agent: any, loaded: any, state: any): any
 	if state.pairing == pane then
 		table.insert(body, ssh_picker(pane, loaded))
 	end
+
+	-- Feishu / Lark bridge (owned by lark-bridge)
+	local lark = snap.lark or {}
+	local lark_text = "未绑定"
+	local lark_tone = "muted"
+	local lark_buttons: { any } = {}
+	local lark_chat_btn = lark_chat_button(lark)
+	if lark_binding ~= nil then
+		if lark_binding.missing == true then
+			lark_text = "绑定会话已关闭 · 桥接已暂停"
+			lark_tone = "warning"
+			lark_buttons = {
+				button("重新绑定", "lark_bind:" .. tostring(pane), { variant = "primary", icon = "pull" }),
+				button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+			}
+		else
+			local parts: { string } = {}
+			if lark_binding.enabled == true then
+				table.insert(parts, "已启用")
+			else
+				table.insert(parts, "已暂停")
+			end
+			table.insert(parts, lark_status_text(lark))
+			if lark_binding.chatBound == true then
+				local chat_id = ""
+				if type(lark.chat) == "table" then
+					chat_id = tostring(lark.chat.chatId or "")
+				end
+				if chat_id ~= "" then
+					table.insert(parts, "聊天 " .. short_id(chat_id))
+				else
+					table.insert(parts, "飞书聊天已绑定")
+				end
+			else
+				table.insert(parts, "待绑定飞书聊天")
+			end
+			local pending = tonumber(lark_binding.pending) or 0
+			if pending > 0 then
+				table.insert(parts, "排队 " .. tostring(pending))
+			end
+			lark_text = table.concat(parts, " · ")
+			lark_tone = "warning"
+			if lark_binding.enabled == true and lark_binding.chatBound == true
+				and type(lark.status) == "table" and lark.status.online == true then
+				lark_tone = "success"
+			end
+			if lark_binding.enabled == true then
+				lark_buttons = {
+					button("暂停", "lark_toggle", { variant = "quiet", icon = "repeat" }),
+					button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+				}
+			else
+				lark_buttons = {
+					button("开启", "lark_toggle", { variant = "primary", icon = "check" }),
+					button("重新绑定", "lark_bind:" .. tostring(pane), { variant = "quiet", icon = "pull" }),
+					button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+				}
+			end
+			if lark_chat_btn ~= nil then
+				table.insert(lark_buttons, 1, lark_chat_btn)
+			end
+		end
+	else
+		if type(lark.bind) == "table" and lark.bind.targetPane ~= nil then
+			local other = tostring(lark.bind.label or ("pane " .. tostring(lark.bind.targetPane)))
+			lark_text = "未绑定本会话 · 当前绑定「" .. clip(other, 40) .. "」（" .. lark_status_text(lark) .. "）"
+			lark_buttons = {
+				button("改绑到本会话", "lark_bind:" .. tostring(pane), { variant = "primary", icon = "pull" }),
+			}
+		else
+			lark_text = "未绑定 · " .. lark_status_text(lark)
+			if type(lark.lastChat) == "table" then
+				lark_text = lark_text .. " · 最近聊天 " .. short_id(lark.lastChat.chatId)
+			end
+			lark_buttons = {
+				button("绑定飞书", "lark_bind:" .. tostring(pane), { variant = "primary", icon = "message" }),
+			}
+		end
+		if lark_chat_btn ~= nil then
+			table.insert(lark_buttons, 1, lark_chat_btn)
+		end
+	end
+	table.insert(body, capability_row("lark", "飞书桥接", lark_text, lark_tone, lark_buttons))
 
 	-- WeChat ClawBot (read-only, managed by the external bridge)
 	local wx_text = "未绑定"
@@ -439,6 +573,69 @@ local function overview_card(loaded: any): any
 		button("打开远程服务器", "open_remote", { variant = "quiet", icon = "server" }),
 	}))
 
+	-- Feishu / Lark bridge
+	local lark = snap.lark or {}
+	local lark_text = "未绑定 omp 会话 · " .. lark_status_text(lark)
+	local lark_tone = "muted"
+	local lark_buttons: { any } = {}
+	if type(lark.bind) == "table" then
+		local label = tostring(lark.bind.label or lark.bind.cwd or ("pane " .. tostring(lark.bind.targetPane or "?")))
+		local parts: { string } = {}
+		if lark.bind.missing == true then
+			table.insert(parts, "绑定会话已关闭")
+			lark_tone = "warning"
+		elseif lark.bind.enabled == true then
+			table.insert(parts, "已启用")
+		else
+			table.insert(parts, "已暂停")
+			lark_tone = "warning"
+		end
+		if type(lark.status) == "table" and lark.status.online == true then
+			table.insert(parts, "监听在线")
+		else
+			table.insert(parts, lark_status_text(lark))
+		end
+		table.insert(parts, "会话「" .. clip(label, 40) .. "」")
+		if type(lark.chat) == "table" then
+			table.insert(parts, "聊天 " .. short_id(lark.chat.chatId))
+		else
+			table.insert(parts, "待绑定飞书聊天")
+		end
+		local pending = tonumber(lark.pendingCount) or 0
+		if pending > 0 then
+			table.insert(parts, "排队 " .. tostring(pending))
+		end
+		lark_text = table.concat(parts, " · ")
+		if lark.bind.missing == true then
+			lark_buttons = {
+				button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+			}
+		elseif lark.bind.enabled == true then
+			lark_buttons = {
+				button("暂停", "lark_toggle", { variant = "quiet", icon = "repeat" }),
+				button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+			}
+			lark_tone = "accent"
+			if lark.bind.enabled == true and type(lark.status) == "table" and lark.status.online == true
+				and type(lark.chat) == "table" then
+				lark_tone = "success"
+			end
+		else
+			lark_buttons = {
+				button("开启", "lark_toggle", { variant = "primary", icon = "check" }),
+				button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+			}
+		end
+		if type(lark.chat) == "table" then
+			table.insert(lark_buttons, button("解绑聊天", "lark_unbind_chat", { variant = "quiet", icon = "x" }))
+		end
+	end
+	local lark_chat_btn = lark_chat_button(lark)
+	if lark_chat_btn ~= nil then
+		table.insert(lark_buttons, lark_chat_btn)
+	end
+	table.insert(children, capability_row("lark", "飞书桥接", lark_text, lark_tone, lark_buttons))
+
 	-- WeChat
 	local wx = snap.wx
 	local wx_text = "未检测到桥接状态 · 只读（由 wechat-clawbot-bridge 管理）"
@@ -505,7 +702,7 @@ local function main_view(state: any, _cx: any): any
 		ui.node("icon", { name = "link", tone = "accent" }),
 		ui.text({
 			ui.span("OMP 会话绑定配置", "strong"),
-			ui.span("  ·  统一管理 GitHub 自动解读、SSH 终端配对与微信 ClawBot 绑定", "muted"),
+			ui.span("  ·  统一管理 GitHub 自动解读、SSH 终端配对、飞书桥接与微信 ClawBot 绑定", "muted"),
 		}),
 		ui.node("row", { grow = 1 }),
 		button("刷新", "refresh", { variant = "quiet", icon = "repeat" }),
@@ -557,6 +754,11 @@ local function main_view(state: any, _cx: any): any
 				table.insert(stale_children, capability_row("sts:" .. tostring(i), "SSH 终端配对", "目标 omp pane 不在线 · 终端 pane " .. tostring(item.terminal or "?"), "warning", {
 					button("解除配对", "ssh_unpair:" .. tostring(item.ompPane or ""), { variant = "danger", icon = "x" }),
 				}))
+			elseif item.kind == "lark" then
+				local label = tostring(item.label or ("pane " .. tostring(item.pane or "?")))
+				table.insert(stale_children, capability_row("stl:" .. tostring(i), "飞书桥接", "目标会话不在线 · " .. clip(label, 60), "warning", {
+					button("解绑", "lark_unbind", { variant = "danger", icon = "x" }),
+				}))
 			elseif item.kind == "wechat" then
 				table.insert(stale_children, capability_row("stw:" .. tostring(i), "微信 ClawBot", "当前没有匹配的 omp 会话 · 只读", "warning", {}))
 			end
@@ -570,7 +772,7 @@ local function main_view(state: any, _cx: any): any
 	end
 
 	table.insert(root, ui.text({
-		ui.span("提示：点击底栏「绑定 N」或运行命令「OMP 会话绑定配置」可随时回到此页。所有操作直接写入对应插件的数据文件；微信 ClawBot 绑定由外部 wechat-clawbot-bridge 管理。", "muted"),
+		ui.span("提示：点击底栏「绑定 N」或运行命令「OMP 会话绑定配置」可随时回到此页。所有操作直接写入对应插件的数据文件；飞书桥接由 lark-bridge 监听 lark-cli 事件，微信 ClawBot 绑定由外部 wechat-clawbot-bridge 管理。", "muted"),
 	}))
 
 	return ui.col(root)
@@ -721,6 +923,80 @@ local function handle_action(state: any, act: string, cx: any)
 			set_message(state, "success", "已解除 SSH 终端配对")
 		else
 			set_message(state, "info", "SSH 配对已不存在")
+		end
+		return
+	end
+
+	if kind == "lark_bind" then
+		local pane = tonumber(rest)
+		local agent = find_agent(snap, pane)
+		if agent == nil then
+			set_message(state, "warning", "目标 omp 会话不在线，无法绑定")
+			return
+		end
+		local ok, err, title = data.bind_lark(agent)
+		if not ok then
+			set_message(state, "error", tostring(err or "绑定飞书桥接失败"))
+			return
+		end
+		set_message(state, "success", "已绑定飞书桥接到「" .. tostring(title or "会话") .. "」；如果尚未绑定飞书聊天，请点击「绑定飞书聊天」")
+		return
+	end
+
+	if kind == "lark_toggle" then
+		local ok, err, enabled, label = data.toggle_lark()
+		if not ok then
+			set_message(state, "warning", tostring(err or "没有可切换的飞书绑定"))
+			return
+		end
+		if enabled then
+			set_message(state, "success", "已开启飞书桥接（" .. tostring(label or "") .. "）")
+		else
+			set_message(state, "info", "已暂停飞书桥接（" .. tostring(label or "") .. "）")
+		end
+		return
+	end
+
+	if kind == "lark_unbind" then
+		local ok, err, had = data.unbind_lark()
+		if not ok then
+			set_message(state, "error", tostring(err or "解除飞书绑定失败"))
+			return
+		end
+		if had then
+			set_message(state, "success", "已解除飞书桥接的 omp 会话绑定")
+		else
+			set_message(state, "info", "飞书桥接未绑定 omp 会话")
+		end
+		return
+	end
+
+	if kind == "lark_bind_chat" then
+		local lark = snap.lark or {}
+		local last = lark.lastChat
+		if type(last) ~= "table" or tostring(last.chatId or "") == "" then
+			set_message(state, "warning", "还没有收到飞书消息，无法绑定最近聊天")
+			return
+		end
+		local ok, err = data.bind_lark_chat(last.chatId, last.chatType)
+		if not ok then
+			set_message(state, "error", tostring(err or "绑定飞书聊天失败"))
+			return
+		end
+		set_message(state, "success", "已绑定飞书聊天 " .. short_id(last.chatId))
+		return
+	end
+
+	if kind == "lark_unbind_chat" then
+		local ok, err, had = data.unbind_lark_chat()
+		if not ok then
+			set_message(state, "error", tostring(err or "解除飞书聊天绑定失败"))
+			return
+		end
+		if had then
+			set_message(state, "success", "已解除飞书聊天绑定")
+		else
+			set_message(state, "info", "尚未绑定飞书聊天")
 		end
 		return
 	end

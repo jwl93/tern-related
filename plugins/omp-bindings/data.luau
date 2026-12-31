@@ -211,6 +211,86 @@ function M.github_matches(agent: any, bind: any): boolean
 	return false
 end
 
+function M.lark_matches(agent: any, bind: any): boolean
+	if type(bind) ~= "table" or type(agent) ~= "table" then
+		return false
+	end
+	if tonumber(bind.targetPane) ~= nil and tonumber(bind.targetPane) == tonumber(agent.pane) then
+		return true
+	end
+	local file = tostring(bind.ompSessionFile or "")
+	if file ~= "" and tostring(agent.omp_session_file or "") == file then
+		return true
+	end
+	return false
+end
+
+function M.load_lark(lkv: any): any
+	local kv = lkv
+	if type(kv) ~= "table" then
+		kv = M.read_sibling_kv("lark-bridge")
+	end
+	local nowMs = os.time() * 1000
+	local bind = nil
+	if type(kv.bind) == "table" then
+		bind = kv.bind
+	end
+	local chat = nil
+	if type(kv.chat) == "table" and tostring(kv.chat.chatId or "") ~= "" then
+		chat = {
+			chatId = tostring(kv.chat.chatId),
+			chatType = tostring(kv.chat.chatType or ""),
+			boundAt = tonumber(kv.chat.boundAt),
+		}
+	end
+	local status = nil
+	if type(kv.status) == "table" then
+		local s = kv.status
+		local updated = tonumber(s.updatedAt) or 0
+		status = {
+			running = s.running == true,
+			ready = s.ready == true,
+			starting = s.starting == true,
+			online = s.running == true and s.ready == true and (nowMs - updated) < 30000,
+			lastError = tostring(s.lastError or ""),
+			updatedAt = updated,
+		}
+	end
+	local pendingCount = 0
+	if type(kv.pending) == "table" then
+		pendingCount = #kv.pending
+	end
+	local lastChat = nil
+	if type(kv.lastChat) == "table" and tostring(kv.lastChat.chatId or "") ~= "" then
+		lastChat = {
+			chatId = tostring(kv.lastChat.chatId),
+			chatType = tostring(kv.lastChat.chatType or ""),
+			text = tostring(kv.lastChat.text or ""),
+			senderId = tostring(kv.lastChat.senderId or ""),
+			at = tonumber(kv.lastChat.at),
+		}
+	end
+	local stats = nil
+	if type(kv.stats) == "table" then
+		local s = kv.stats
+		stats = {
+			inboundCount = tonumber(s.inboundCount) or 0,
+			replyCount = tonumber(s.replyCount) or 0,
+			ignoredCount = tonumber(s.ignoredCount) or 0,
+			lastError = tostring(s.lastError or ""),
+			lastReplyAt = tonumber(s.lastReplyAt),
+		}
+	end
+	return {
+		bind = bind,
+		chat = chat,
+		status = status,
+		pendingCount = pendingCount,
+		lastChat = lastChat,
+		stats = stats,
+	}
+end
+
 function M.wechat_matches(agent: any, wx: any): boolean
 	if type(agent) ~= "table" or type(wx) ~= "table" then
 		return false
@@ -260,6 +340,7 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 	local remote_kv = M.read_sibling_kv("remote-servers")
 	local ssh_by_omp = M.load_remote(remote_kv)
 	local wx = M.load_wechat()
+	local lark = M.load_lark()
 	local gh_bind = nil
 	if type(gh_kv.bind) == "table" then
 		gh_bind = gh_kv.bind
@@ -277,6 +358,7 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 	local matched_gh = false
 	local matched_ssh: any = {}
 	local matched_wx = false
+	local matched_lark = false
 	local list = raw_agents
 	if type(list) ~= "table" then
 		list = {}
@@ -301,6 +383,21 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 					terminal = pair.terminal,
 					server = pair.server,
 					serverId = pair.serverId,
+				})
+			end
+			if lark.bind ~= nil and M.lark_matches(raw, lark.bind) then
+				matched_lark = true
+				local lark_online = false
+				if type(lark.status) == "table" and lark.status.online == true then
+					lark_online = true
+				end
+				table.insert(bindings, {
+					kind = "lark",
+					enabled = lark.bind.enabled == true,
+					missing = lark.bind.missing == true,
+					online = lark_online,
+					chatBound = lark.chat ~= nil,
+					pending = lark.pendingCount or 0,
 				})
 			end
 			if wx ~= nil and M.wechat_matches(raw, wx) then
@@ -354,6 +451,13 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 	if wx ~= nil and not matched_wx and (wx.pane ~= nil or (wx.sessionId ~= nil and wx.sessionId ~= "")) then
 		table.insert(stale, { kind = "wechat", pane = wx.pane, sessionId = wx.sessionId })
 	end
+	if lark.bind ~= nil and not matched_lark then
+		table.insert(stale, {
+			kind = "lark",
+			pane = lark.bind.targetPane,
+			label = lark.bind.label or lark.bind.cwd or ("pane " .. tostring(lark.bind.targetPane or "?")),
+		})
+	end
 
 	local active_count = 0
 	local bound_sessions = 0
@@ -364,6 +468,10 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 		for _, b in ipairs(agent.bindings) do
 			if b.kind == "github" then
 				if b.enabled == true and b.missing ~= true then
+					active_count = active_count + 1
+				end
+			elseif b.kind == "lark" then
+				if b.enabled == true and b.missing ~= true and b.chatBound == true then
 					active_count = active_count + 1
 				end
 			else
@@ -383,6 +491,8 @@ function M.compute_snapshot(raw_agents: any, focused: any): any
 		gh_pending = gh_pending,
 		ssh_by_omp = ssh_by_omp,
 		wx = wx,
+		has_lark = lark.bind ~= nil,
+		lark = lark,
 	}
 end
 
@@ -596,6 +706,99 @@ function M.unpair_ssh(omp_pane: any, pair: any): (boolean, string?, boolean?)
 		return false, "写入 remote-servers 失败: " .. tostring(err), false
 	end
 	return true, nil, true
+end
+
+function M.bind_lark(agent: any): (boolean, string?, string?)
+	if type(agent) ~= "table" or tonumber(agent.pane) == nil then
+		return false, "目标会话不在线", nil
+	end
+	local pane = tonumber(agent.pane)
+	local title = M.agent_title(agent)
+	local kv = M.read_sibling_kv("lark-bridge")
+	kv.bind = {
+		enabled = true,
+		targetPane = pane,
+		label = title,
+		cwd = tostring(agent.cwd or ""),
+		ompSessionFile = tostring(agent.omp_session_file or ""),
+		boundAt = os.time() * 1000,
+	}
+	kv.pending = {}
+	kv.inflight = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err), nil
+	end
+	return true, nil, title
+end
+
+function M.toggle_lark(): (boolean, string?, boolean?, string?)
+	local kv = M.read_sibling_kv("lark-bridge")
+	local bind = kv.bind
+	if type(bind) ~= "table" then
+		return false, "没有可切换的飞书绑定", nil, nil
+	end
+	local enable = not (bind.enabled == true)
+	bind.enabled = enable
+	if enable then
+		bind.missing = nil
+	end
+	kv.bind = bind
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err), nil, nil
+	end
+	return true, nil, enable, tostring(bind.label or ("pane " .. tostring(bind.targetPane or "?")))
+end
+
+function M.unbind_lark(): (boolean, string?, boolean?)
+	local kv = M.read_sibling_kv("lark-bridge")
+	local had = kv.bind ~= nil or kv.pending ~= nil
+	kv.bind = nil
+	kv.pending = {}
+	kv.inflight = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err), false
+	end
+	return true, nil, had
+end
+
+function M.bind_lark_chat(chatId: any, chatType: any?): (boolean, string?)
+	local cid = tostring(chatId or "")
+	if cid == "" then
+		return false, "缺少飞书聊天 ID"
+	end
+	local kv = M.read_sibling_kv("lark-bridge")
+	local ctype = tostring(chatType or "")
+	if ctype == "" and type(kv.lastChat) == "table" and tostring(kv.lastChat.chatId or "") == cid then
+		ctype = tostring(kv.lastChat.chatType or "")
+	end
+	kv.chat = {
+		chatId = cid,
+		chatType = ctype,
+		boundAt = os.time() * 1000,
+	}
+	kv.pending = {}
+	kv.inflight = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err)
+	end
+	return true, nil
+end
+
+function M.unbind_lark_chat(): (boolean, string?, boolean?)
+	local kv = M.read_sibling_kv("lark-bridge")
+	local had = kv.chat ~= nil
+	kv.chat = nil
+	kv.pending = {}
+	kv.inflight = nil
+	local ok, err = M.write_sibling_kv("lark-bridge", kv)
+	if not ok then
+		return false, "写入 lark-bridge 失败: " .. tostring(err), false
+	end
+	return true, nil, had
 end
 
 return M

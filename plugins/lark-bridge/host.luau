@@ -1,0 +1,1054 @@
+--!nonstrict
+-- Host half: runs `lark-cli event consume im.message.receive_v1 --as bot`
+-- (unbounded; closes stdin on reload so lark-cli exits gracefully), enqueues
+-- messages from the bound chat for the window half, replies to messages via
+-- `lark-cli im +messages-reply`, and stores binding/status/queue in this
+-- plugin's kv.
+
+local EVENTS = "im.message.receive_v1"
+local HEARTBEAT_MS = 10000
+local MAX_PENDING = 30
+local MAX_SEEN = 100
+local INFLIGHT_TTL_MS = 600000
+local REPLY_TIMEOUT_MS = 30000
+local REPLY_MAX_CHARS = 10000
+
+local consumer: any = nil
+local consumer_pid: number? = nil
+local stopping = false
+local restart_timer: any = nil
+local restarting_pid: number? = nil
+local last_stderr_error = ""
+
+local function now_ms(): number
+	return os.time() * 1000
+end
+
+local function trim(s: any): string
+	local text = tostring(s or "")
+	text = string.gsub(text, "^%s+", "")
+	text = string.gsub(text, "%s+$", "")
+	return text
+end
+
+local function clip(s: any, max: number): string
+	local text = tostring(s or "")
+	if #text <= max then
+		return text
+	end
+	return string.sub(text, 1, max - 1) .. "…"
+end
+
+local function copy_table(value: any): any
+	local out: any = {}
+	if type(value) == "table" then
+		for k, v in pairs(value) do
+			out[k] = v
+		end
+	end
+	return out
+end
+
+local function read_table(key: string): any
+	local v = tern.kv.get(key)
+	if type(v) == "table" then
+		return copy_table(v)
+	end
+	return {}
+end
+
+local function write_table(key: string, value: any)
+	tern.kv.set(key, value)
+end
+
+local function get_stats(): any
+	local st = read_table("stats")
+	st.inboundCount = tonumber(st.inboundCount) or 0
+	st.replyCount = tonumber(st.replyCount) or 0
+	st.ignoredCount = tonumber(st.ignoredCount) or 0
+	st.droppedCount = tonumber(st.droppedCount) or 0
+	return st
+end
+
+local function get_status(): any
+	local st = read_table("status")
+	return st
+end
+
+local function touch_status(patch: any?): any
+	local st = get_status()
+	if type(patch) == "table" then
+		for k, v in pairs(patch) do
+			if v == "__nil__" then
+				st[k] = nil
+			else
+				st[k] = v
+			end
+		end
+	end
+	st.updatedAt = now_ms()
+	write_table("status", st)
+	return st
+end
+
+local function lark_bin(): string
+	local candidates = {
+		"/opt/homebrew/bin/lark-cli",
+		"/usr/local/bin/lark-cli",
+		"/usr/bin/lark-cli",
+	}
+	for _, path in ipairs(candidates) do
+		local ok, exists = pcall(tern.fs.exists, path)
+		if ok and exists then
+			return path
+		end
+	end
+	-- lark-cli is often installed through nvm; GUI launches may not see its bin
+	-- directory in PATH, so look under ~/.nvm/versions/node/*/bin.
+	local home = tern.getenv("HOME") or ""
+	if home ~= "" then
+		local nvm_dir = home .. "/.nvm/versions/node"
+		local ok_list, versions = pcall(tern.fs.list, nvm_dir)
+		if ok_list and type(versions) == "table" then
+			for _, ver in ipairs(versions) do
+				local path = nvm_dir .. "/" .. tostring(ver) .. "/bin/lark-cli"
+				local ok_exists, exists = pcall(tern.fs.exists, path)
+				if ok_exists and exists then
+					return path
+				end
+			end
+		end
+	end
+	return "lark-cli"
+end
+
+local function parse_json_line(line: string): any
+	local text = trim(line)
+	if text == "" then
+		return nil
+	end
+	if string.sub(text, 1, 1) ~= "{" and string.sub(text, 1, 1) ~= "[" then
+		return nil
+	end
+	local ok, value = pcall(tern.json.decode, text)
+	if ok and type(value) == "table" then
+		return value
+	end
+	return nil
+end
+
+local function envelope_error(value: any): string
+	if type(value) ~= "table" then
+		return ""
+	end
+	local err = value.error
+	if type(err) == "table" then
+		local parts: { string } = {}
+		local msg = tostring(err.message or "")
+		if msg ~= "" then
+			table.insert(parts, msg)
+		end
+		local hint = tostring(err.hint or "")
+		if hint ~= "" then
+			table.insert(parts, hint)
+		end
+		local missing = err.missing_scopes
+		if type(missing) == "table" and #missing > 0 then
+			local scopes: { string } = {}
+			for _, s in ipairs(missing) do
+				table.insert(scopes, tostring(s))
+			end
+			if #scopes > 0 then
+				table.insert(parts, "缺少权限：" .. table.concat(scopes, ", "))
+			end
+		end
+		if #parts > 0 then
+			return table.concat(parts, " · ")
+		end
+		local typ = tostring(err.type or "")
+		local sub = tostring(err.subtype or "")
+		if typ ~= "" or sub ~= "" then
+			return trim(typ .. " " .. sub)
+		end
+	end
+	local top = tostring(value.message or "")
+	if top ~= "" then
+		return top
+	end
+	return ""
+end
+
+local function record_error(message: any, also_stats: boolean?)
+	local msg = clip(trim(message), 400)
+	if msg == "" then
+		return
+	end
+	touch_status({ lastError = msg })
+	if also_stats ~= false then
+		local stats = get_stats()
+		stats.lastError = msg
+		stats.lastErrorAt = now_ms()
+		write_table("stats", stats)
+	end
+end
+
+local function mark_ready()
+	local st = get_status()
+	local was_ready = st.ready == true and st.running == true
+	st.ready = true
+	st.running = true
+	st.starting = false
+	st.lastError = nil
+	st.updatedAt = now_ms()
+	if st.lastReadyAt == nil then
+		st.lastReadyAt = now_ms()
+	end
+	if consumer_pid ~= nil then
+		st.pid = consumer_pid
+	end
+	write_table("status", st)
+	if not was_ready then
+		tern.log.info("lark-bridge: event consumer ready")
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+	end
+end
+
+-- Extraction ---------------------------------------------------------------
+
+local function extract_message(ev: any): any
+	if type(ev) ~= "table" then
+		return nil
+	end
+	local messageId = ""
+	local chatId = ""
+	local chatType = ""
+	local messageType = ""
+	local senderId = ""
+	local senderType = ""
+	local text = ""
+	if type(ev.message) == "table" then
+		-- Raw V2 envelope fallback: { header, event = { message, sender } }
+		local event = ev.event
+		if type(event) == "table" then
+			local msg = event.message
+			if type(msg) == "table" then
+				messageId = tostring(msg.message_id or "")
+				chatId = tostring(msg.chat_id or "")
+				chatType = tostring(msg.chat_type or "")
+				messageType = tostring(msg.message_type or "")
+				local content = msg.content
+				if type(content) == "string" then
+					local ok, decoded = pcall(tern.json.decode, content)
+					if ok and type(decoded) == "table" and type(decoded.text) == "string" then
+						text = decoded.text
+					else
+						text = content
+					end
+				elseif type(content) == "table" and type(content.text) == "string" then
+					text = content.text
+				end
+				local sender = event.sender
+				if type(sender) == "table" then
+					senderType = tostring(sender.sender_type or "")
+					if type(sender.sender_id) == "table" then
+						senderId = tostring(sender.sender_id.open_id or sender.sender_id.user_id or "")
+					elseif sender.sender_id ~= nil then
+						senderId = tostring(sender.sender_id)
+					elseif sender.sender_id_open_id ~= nil then
+						senderId = tostring(sender.sender_id_open_id)
+					end
+				end
+			end
+		end
+	else
+		-- Flattened consume output (jq_root_path ".").
+		messageId = tostring(ev.message_id or ev.id or "")
+		chatId = tostring(ev.chat_id or "")
+		chatType = tostring(ev.chat_type or "")
+		messageType = tostring(ev.message_type or "")
+		senderId = tostring(ev.sender_id or "")
+		senderType = tostring(ev.sender_type or "")
+		if type(ev.content) == "string" then
+			text = ev.content
+		end
+	end
+	if messageId == "" and chatId == "" and text == "" then
+		return nil
+	end
+	if messageType == "" then
+		messageType = "text"
+	end
+	return {
+		messageId = messageId,
+		chatId = chatId,
+		chatType = chatType,
+		messageType = messageType,
+		senderId = senderId,
+		senderType = senderType,
+		text = text,
+	}
+end
+
+local function enqueue_event(ev: any): any
+	local msg = extract_message(ev)
+	if msg == nil then
+		return { ok = true, ignored = true, reason = "unrecognized" }
+	end
+	if msg.senderType == "app" or msg.senderType == "bot" then
+		return { ok = true, ignored = true, reason = "bot" }
+	end
+	local stats = get_stats()
+	stats.inboundCount = stats.inboundCount + 1
+	stats.lastInboundAt = now_ms()
+	local text = trim(msg.text)
+	local supported = msg.messageType == "text" or msg.messageType == "post"
+	if text == "" or not supported then
+		stats.ignoredCount = stats.ignoredCount + 1
+		write_table("stats", stats)
+		return { ok = true, ignored = true, reason = "unsupported" }
+	end
+	local now = now_ms()
+	if msg.chatId ~= "" then
+		write_table("lastChat", {
+			chatId = msg.chatId,
+			chatType = msg.chatType,
+			senderId = msg.senderId,
+			messageId = msg.messageId,
+			text = clip(text, 300),
+			at = now,
+		})
+	end
+	local seen = tern.kv.get("seen")
+	if type(seen) ~= "table" then
+		seen = {}
+	end
+	if msg.messageId ~= "" then
+		for _, sid in ipairs(seen) do
+			if tostring(sid) == msg.messageId then
+				stats.ignoredCount = stats.ignoredCount + 1
+				write_table("stats", stats)
+				return { ok = true, ignored = true, reason = "duplicate" }
+			end
+		end
+	end
+	local bind = tern.kv.get("bind")
+	local chat = tern.kv.get("chat")
+	local bound_chat = type(chat) == "table" and msg.chatId ~= "" and tostring(chat.chatId or "") == msg.chatId
+	local active = type(bind) == "table" and bind.enabled == true and bind.missing ~= true
+	if not bound_chat or not active then
+		stats.ignoredCount = stats.ignoredCount + 1
+		write_table("stats", stats)
+		return { ok = true, ignored = true, reason = "unbound" }
+	end
+	local pending = tern.kv.get("pending")
+	if type(pending) ~= "table" then
+		pending = {}
+	end
+	if msg.messageId ~= "" then
+		for _, item in ipairs(pending) do
+			if type(item) == "table" and tostring(item.messageId or "") == msg.messageId then
+				stats.ignoredCount = stats.ignoredCount + 1
+				write_table("stats", stats)
+				return { ok = true, ignored = true, reason = "duplicate" }
+			end
+		end
+	end
+	local item = {
+		messageId = msg.messageId,
+		chatId = msg.chatId,
+		chatType = msg.chatType,
+		senderId = msg.senderId,
+		text = clip(text, 6000),
+		receivedAt = now,
+	}
+	table.insert(pending, item)
+	while #pending > MAX_PENDING do
+		table.remove(pending, 1)
+		stats.droppedCount = stats.droppedCount + 1
+	end
+	write_table("pending", pending)
+	if msg.messageId ~= "" then
+		table.insert(seen, msg.messageId)
+		while #seen > MAX_SEEN do
+			table.remove(seen, 1)
+		end
+		write_table("seen", seen)
+	end
+	stats.queuedCount = #pending
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, queued = true, pending = #pending }
+end
+
+-- Consumer lifecycle --------------------------------------------------------
+
+local function handle_stdout_line(line: string)
+	local text = trim(line)
+	if text == "" then
+		return
+	end
+	local parsed = parse_json_line(text)
+	if parsed == nil then
+		mark_ready()
+		return
+	end
+	if parsed.ok == false then
+		local err = envelope_error(parsed)
+		if err == "" then
+			err = clip(text, 300)
+		end
+		record_error(err)
+		return
+	end
+	mark_ready()
+	enqueue_event(parsed)
+end
+
+local function handle_stderr_line(line: string)
+	local text = trim(line)
+	if text == "" then
+		return
+	end
+	if string.find(text, "[event] ready", 1, true) ~= nil then
+		last_stderr_error = ""
+		mark_ready()
+		return
+	end
+	if string.find(text, "[event] exited", 1, true) ~= nil then
+		tern.log.info("lark-bridge: " .. clip(text, 200))
+		return
+	end
+	local parsed = parse_json_line(text)
+	if parsed ~= nil and parsed.ok == false then
+		local err = envelope_error(parsed)
+		if err == "" then
+			err = clip(text, 300)
+		end
+		last_stderr_error = err
+		record_error(err)
+		return
+	end
+	if string.find(text, "error", 1, true) ~= nil
+		or string.find(text, "failed", 1, true) ~= nil
+		or string.find(text, "denied", 1, true) ~= nil then
+		last_stderr_error = clip(text, 300)
+		record_error(text)
+	end
+end
+
+local function schedule_restart(delay: number)
+	if stopping then
+		return
+	end
+	if restart_timer ~= nil then
+		return
+	end
+	restart_timer = tern.timer(delay, function()
+		restart_timer = nil
+		if not stopping then
+			start_consumer()
+		end
+	end)
+end
+
+local function handle_exit(result: any)
+	local pid = tonumber(result.pid)
+	if consumer ~= nil and consumer_pid ~= nil and pid == consumer_pid then
+		consumer = nil
+		consumer_pid = nil
+	end
+	if restarting_pid ~= nil and pid == restarting_pid then
+		restarting_pid = nil
+		return
+	end
+	local st = get_status()
+	if st.pid ~= nil and pid ~= nil and tonumber(st.pid) ~= pid then
+		-- Exit of a superseded consumer; do not clobber the current status.
+		return
+	end
+	local status_code = tonumber(result.status) or -1
+	local patch: any = {
+		running = false,
+		ready = false,
+		starting = false,
+		pid = "__nil__",
+	}
+	if not stopping then
+		if status_code == 0 then
+			patch.lastError = "__nil__"
+		else
+			local err = last_stderr_error
+			if err == nil or err == "" then
+				err = "lark-cli 已退出（" .. tostring(status_code) .. "）"
+			end
+			patch.lastError = err
+		end
+	end
+	touch_status(patch)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	if stopping then
+		return
+	end
+	local retain = status_code == 0
+	if retain then
+		last_stderr_error = ""
+		schedule_restart(500)
+	else
+		local delay = 10000
+		if status_code == 3 then
+			delay = 30000
+		end
+		schedule_restart(delay)
+	end
+end
+
+local function start_consumer()
+	if stopping or consumer ~= nil then
+		return
+	end
+	local st = touch_status({
+		running = false,
+		ready = false,
+		starting = true,
+		lastError = "__nil__",
+		pid = "__nil__",
+		startedAt = now_ms(),
+	})
+	last_stderr_error = ""
+	-- Unbounded on purpose: lark-cli exits gracefully when stdin closes
+	-- (plugin reload or child:close_stdin), while a bounded --timeout run
+	-- ignores stdin EOF and would survive reloads as an orphan consumer.
+	local argv = {
+		lark_bin(),
+		"event",
+		"consume",
+		EVENTS,
+		"--as",
+		"bot",
+	}
+	local ok, child_or_err = pcall(tern.process.spawn, argv, {
+		split = "lines",
+		stdout = function(line)
+			local okLine, err = pcall(handle_stdout_line, line)
+			if not okLine then
+				tern.log.warn("lark-bridge stdout handler: " .. tostring(err))
+			end
+		end,
+		stderr = function(line)
+			local okLine, err = pcall(handle_stderr_line, line)
+			if not okLine then
+				tern.log.warn("lark-bridge stderr handler: " .. tostring(err))
+			end
+		end,
+		exit = function(result)
+			local okExit, err = pcall(handle_exit, result)
+			if not okExit then
+				tern.log.warn("lark-bridge exit handler: " .. tostring(err))
+			end
+		end,
+	})
+	if not ok then
+		record_error("无法启动 lark-cli：" .. tostring(child_or_err))
+		touch_status({ starting = false, running = false, ready = false })
+		schedule_restart(10000)
+		return
+	end
+	consumer = child_or_err
+	consumer_pid = tonumber(consumer.pid)
+	touch_status({
+		running = true,
+		starting = false,
+		pid = consumer_pid,
+		startedAt = now_ms(),
+	})
+	tern.log.info("lark-bridge: started lark-cli event consumer pid=" .. tostring(consumer_pid))
+end
+
+local function restart_consumer(delay: number)
+	if stopping then
+		return
+	end
+	local pid = consumer_pid
+	if consumer ~= nil then
+		restarting_pid = pid
+		pcall(function()
+			consumer:close_stdin()
+		end)
+		consumer = nil
+		consumer_pid = nil
+	end
+	touch_status({
+		running = false,
+		ready = false,
+		starting = true,
+		pid = "__nil__",
+	})
+	last_stderr_error = ""
+	if restart_timer ~= nil then
+		pcall(function()
+			restart_timer:cancel()
+		end)
+		restart_timer = nil
+	end
+	schedule_restart(delay)
+end
+
+local function heartbeat()
+	if stopping then
+		return
+	end
+	local st = get_status()
+	if consumer ~= nil then
+		st.running = true
+		if consumer_pid ~= nil then
+			st.pid = consumer_pid
+		end
+	end
+	st.updatedAt = now_ms()
+	write_table("status", st)
+	tern.timer(HEARTBEAT_MS, heartbeat)
+end
+
+-- Reply ---------------------------------------------------------------------
+
+local function run_reply(ev: any, data: any)
+	local messageId = tostring(data.messageId or "")
+	local text = trim(data.text or "")
+	if messageId == "" or text == "" then
+		ev:reply({ ok = false, error = "缺少 messageId 或 text" })
+		return
+	end
+	local content = clip(text, REPLY_MAX_CHARS)
+	local argv = {
+		lark_bin(),
+		"im",
+		"+messages-reply",
+		"--message-id",
+		messageId,
+		"--text",
+		content,
+		"--as",
+		"bot",
+	}
+	local settled = false
+	local function finish(result: any, spawn_err: any)
+		if settled then
+			return
+		end
+		settled = true
+		local ok = false
+		local err = ""
+		if spawn_err ~= nil then
+			err = tostring(spawn_err)
+		elseif type(result) == "table" then
+			if tonumber(result.status) == 0 then
+				ok = true
+				local parsed = parse_json_line(result.stdout or "")
+				if type(parsed) == "table" and parsed.ok == false then
+					ok = false
+					err = envelope_error(parsed)
+				end
+			else
+				local parsed = parse_json_line(result.stderr or "")
+				if parsed == nil then
+					parsed = parse_json_line(result.stdout or "")
+				end
+				err = envelope_error(parsed)
+				if err == "" then
+					err = trim(result.stderr or "")
+				end
+				if err == "" then
+					err = "lark-cli 回复失败（" .. tostring(result.status) .. "）"
+				end
+			end
+		else
+			err = "lark-cli 回复没有返回结果"
+		end
+		if not ok and err == "" then
+			err = "lark-cli 回复失败"
+		end
+		local now = now_ms()
+		local stats = get_stats()
+		if ok then
+			stats.replyCount = stats.replyCount + 1
+			stats.lastReplyAt = now
+			stats.lastError = nil
+			stats.lastReply = {
+				ok = true,
+				at = now,
+				messageId = messageId,
+				text = clip(content, 200),
+			}
+		else
+			stats.lastError = clip(err, 300)
+			stats.lastErrorAt = now
+			stats.lastReply = {
+				ok = false,
+				at = now,
+				messageId = messageId,
+				error = clip(err, 200),
+			}
+		end
+		write_table("stats", stats)
+		pcall(function()
+			tern.chrome.refresh()
+		end)
+		ev:reply({ ok = ok, error = err, replyMessageId = nil })
+	end
+	local ok, result = pcall(tern.process.run, argv, { timeout_ms = REPLY_TIMEOUT_MS }, function(r)
+		finish(r, nil)
+	end)
+	if not ok then
+		finish(nil, result)
+	end
+end
+
+-- Sync ops ------------------------------------------------------------------
+
+local function handle_claim(data: any): any
+	local worker = tostring(data.worker or "")
+	local pending = tern.kv.get("pending")
+	if type(pending) ~= "table" then
+		pending = {}
+	end
+	local inflight = tern.kv.get("inflight")
+	if type(inflight) ~= "table" then
+		inflight = {}
+	end
+	local now = now_ms()
+	local inflight_at = tonumber(inflight.at) or 0
+	if inflight.messageId ~= nil and now - inflight_at > INFLIGHT_TTL_MS then
+		inflight = {}
+		write_table("inflight", inflight)
+	end
+	if #pending == 0 then
+		if inflight.messageId ~= nil then
+			return { ok = true, wait = true }
+		end
+		return { ok = true }
+	end
+	local item = pending[1]
+	if type(item) ~= "table" then
+		table.remove(pending, 1)
+		write_table("pending", pending)
+		return { ok = true }
+	end
+	if inflight.messageId ~= nil then
+		local same = tostring(inflight.messageId) == tostring(item.messageId)
+		local same_worker = tostring(inflight.worker or "") == worker
+		if same and same_worker then
+			inflight.at = now
+			write_table("inflight", inflight)
+			return { ok = true, item = item }
+		end
+		return { ok = true, wait = true }
+	end
+	inflight = {
+		messageId = item.messageId,
+		worker = worker,
+		at = now,
+	}
+	write_table("inflight", inflight)
+	return { ok = true, item = item }
+end
+
+local function handle_ack(data: any): any
+	local messageId = tostring(data.messageId or "")
+	local pending = tern.kv.get("pending")
+	if type(pending) ~= "table" then
+		pending = {}
+	end
+	local out: { any } = {}
+	local removed = false
+	for _, item in ipairs(pending) do
+		if type(item) == "table" and tostring(item.messageId or "") == messageId then
+			removed = true
+		else
+			table.insert(out, item)
+		end
+	end
+	if removed then
+		write_table("pending", out)
+	end
+	local inflight = tern.kv.get("inflight")
+	if type(inflight) == "table" and tostring(inflight.messageId or "") == messageId then
+		write_table("inflight", {})
+	end
+	local stats = get_stats()
+	stats.queuedCount = #out
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, removed = removed, pending = #out }
+end
+
+local function handle_release(data: any): any
+	local worker = tostring(data.worker or "")
+	local inflight = tern.kv.get("inflight")
+	if type(inflight) ~= "table" then
+		return { ok = true }
+	end
+	if worker ~= "" and tostring(inflight.worker or "") ~= worker then
+		return { ok = true }
+	end
+	write_table("inflight", {})
+	return { ok = true }
+end
+
+local function handle_bind_session(data: any): any
+	local pane = tonumber(data.pane)
+	if pane == nil then
+		return { ok = false, error = "缺少目标会话 pane" }
+	end
+	local bind = {
+		enabled = data.enabled ~= false,
+		targetPane = pane,
+		label = tostring(data.label or ("pane " .. tostring(pane))),
+		cwd = tostring(data.cwd or ""),
+		ompSessionFile = tostring(data.ompSessionFile or ""),
+		boundAt = now_ms(),
+	}
+	write_table("bind", bind)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true }
+end
+
+local function handle_unbind_session(): any
+	local had = tern.kv.get("bind") ~= nil
+	write_table("bind", nil)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, had = had }
+end
+
+local function handle_toggle_session(): any
+	local bind = tern.kv.get("bind")
+	if type(bind) ~= "table" then
+		return { ok = false, error = "没有可切换的飞书绑定" }
+	end
+	local enable = bind.enabled ~= true
+	bind.enabled = enable
+	if enable then
+		bind.missing = nil
+	end
+	write_table("bind", bind)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, enabled = enable, label = tostring(bind.label or "") }
+end
+
+local function handle_bind_chat(data: any): any
+	local chatId = tostring(data.chatId or "")
+	if chatId == "" then
+		return { ok = false, error = "缺少飞书聊天 ID" }
+	end
+	local chatType = tostring(data.chatType or "")
+	if chatType == "" then
+		local last = tern.kv.get("lastChat")
+		if type(last) == "table" and tostring(last.chatId or "") == chatId then
+			chatType = tostring(last.chatType or "")
+		end
+	end
+	write_table("chat", {
+		chatId = chatId,
+		chatType = chatType,
+		boundAt = now_ms(),
+	})
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, chatId = chatId }
+end
+
+local function handle_unbind_chat(): any
+	local had = tern.kv.get("chat") ~= nil
+	write_table("chat", nil)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, had = had }
+end
+
+local function handle_mark_missing(data: any): any
+	local bind = tern.kv.get("bind")
+	if type(bind) ~= "table" then
+		return { ok = true }
+	end
+	local pane = tonumber(data.pane)
+	local file = tostring(data.ompSessionFile or "")
+	local matches = false
+	if pane ~= nil and tonumber(bind.targetPane) == pane then
+		matches = true
+	end
+	if file ~= "" and tostring(bind.ompSessionFile or "") == file then
+		matches = true
+	end
+	if not matches then
+		return { ok = true }
+	end
+	bind.missing = true
+	bind.enabled = false
+	write_table("bind", bind)
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true }
+end
+
+local function handle_clear_error(): any
+	touch_status({ lastError = "__nil__" })
+	local stats = get_stats()
+	stats.lastError = nil
+	stats.lastErrorAt = nil
+	if type(stats.lastReply) == "table" and stats.lastReply.ok == false then
+		stats.lastReply = nil
+	end
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true }
+end
+
+local function handle_clear_queue(): any
+	local pending = tern.kv.get("pending")
+	local count = 0
+	if type(pending) == "table" then
+		count = #pending
+	end
+	write_table("pending", {})
+	write_table("inflight", {})
+	local stats = get_stats()
+	stats.queuedCount = 0
+	write_table("stats", stats)
+	pcall(function()
+		tern.chrome.refresh()
+	end)
+	return { ok = true, cleared = count }
+end
+
+tern.on("message", function(ev, _cx)
+	local data = ev.data
+	if type(data) ~= "table" then
+		return { ok = false, error = "bad request" }
+	end
+	local op = tostring(data.op or "")
+	if op == "claim" then
+		return handle_claim(data)
+	end
+	if op == "ack" then
+		return handle_ack(data)
+	end
+	if op == "release" then
+		return handle_release(data)
+	end
+	if op == "enqueue" then
+		return enqueue_event(data.event)
+	end
+	if op == "bind_session" then
+		return handle_bind_session(data)
+	end
+	if op == "unbind_session" then
+		return handle_unbind_session()
+	end
+	if op == "toggle_session" then
+		return handle_toggle_session()
+	end
+	if op == "bind_chat" then
+		return handle_bind_chat(data)
+	end
+	if op == "unbind_chat" then
+		return handle_unbind_chat()
+	end
+	if op == "mark_missing" then
+		return handle_mark_missing(data)
+	end
+	if op == "clear_error" then
+		return handle_clear_error()
+	end
+	if op == "clear_queue" then
+		return handle_clear_queue()
+	end
+	if op == "restart" then
+		restart_consumer(800)
+		return { ok = true }
+	end
+	if op == "reply" then
+		run_reply(ev, data)
+		return nil
+	end
+	return { ok = false, error = "unknown op: " .. op }
+end)
+
+tern.on("unload", function(_ev, _cx)
+	stopping = true
+	if restart_timer ~= nil then
+		pcall(function()
+			restart_timer:cancel()
+		end)
+		restart_timer = nil
+	end
+	if consumer ~= nil then
+		local pid = consumer_pid
+		restarting_pid = pid
+		pcall(function()
+			consumer:close_stdin()
+		end)
+		consumer = nil
+		consumer_pid = nil
+	end
+	touch_status({
+		running = false,
+		ready = false,
+		starting = false,
+		pid = "__nil__",
+	})
+end)
+
+touch_status({
+	running = false,
+	ready = false,
+	starting = true,
+	pid = "__nil__",
+	lastError = "__nil__",
+	lastReadyAt = "__nil__",
+	startedAt = now_ms(),
+})
+start_consumer()
+tern.timer(HEARTBEAT_MS, heartbeat)
