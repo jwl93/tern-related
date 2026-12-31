@@ -513,7 +513,7 @@ local function extract_card_block(text: string): (string, string?)
 			if not ok then
 				pcall(tern.log.warn, "lark-bridge: card marker body is not valid JSON (" .. tostring(#body) .. " bytes) but will be sent as-is")
 			end
-			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card@@"))
+			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + 1))
 			return rest, body
 		end
 		search_from = m_end + 1
@@ -562,7 +562,7 @@ local function extract_card_file_block(text: string): (string, string?)
 			if ok and type(content) == "string" then
 				local body = trim(content)
 				if #body > 1 and string.sub(body, 1, 1) == "{" and string.sub(body, #body) == "}" then
-					local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-card-file@@"))
+					local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + 1))
 					return rest, body
 				end
 				pcall(tern.log.warn, "lark-bridge: card file " .. path .. " is not a {..} JSON (" .. tostring(#body) .. " bytes)")
@@ -590,7 +590,7 @@ local function extract_file_block(text: string): (string, string?)
 		end
 		local body = trim(string.sub(text, m_end + 1, c_start - 1))
 		if body ~= "" and string.find(body, "\n", 1, true) == nil and not string.find(body, "@@", 1, true) then
-			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + #"@@/lark-file@@"))
+			local rest = trim(string.sub(text, 1, m_start - 1) .. "\n" .. string.sub(text, c_end + 1))
 			return rest, body
 		end
 		search_from = m_end + 1
