@@ -1353,30 +1353,32 @@ local function run_reply(ev: any, data: any)
 			run_attempt(attempt_index + 1)
 			return
 		end
-		local now = now_ms()
-		local stats = get_stats()
-		if ok then
-			stats.replyCount = stats.replyCount + 1
-			stats.lastReplyAt = now
-			stats.lastError = nil
-			stats.lastReply = {
-				ok = true,
-				at = now,
-				messageId = messageId,
-				text = clip(content ~= "" and content or (file_ref ~= "" and file_ref or card_json), 200),
-				format = attempt,
-			}
-		else
-			stats.lastError = clip(err, 300)
-			stats.lastErrorAt = now
-			stats.lastReply = {
-				ok = false,
-				at = now,
-				messageId = messageId,
-				error = clip(err, 200),
-			}
+		if data.interim ~= true then
+			local now = now_ms()
+			local stats = get_stats()
+			if ok then
+				stats.replyCount = stats.replyCount + 1
+				stats.lastReplyAt = now
+				stats.lastError = nil
+				stats.lastReply = {
+					ok = true,
+					at = now,
+					messageId = messageId,
+					text = clip(content ~= "" and content or (file_ref ~= "" and file_ref or card_json), 200),
+					format = attempt,
+				}
+			else
+				stats.lastError = clip(err, 300)
+				stats.lastErrorAt = now
+				stats.lastReply = {
+					ok = false,
+					at = now,
+					messageId = messageId,
+					error = clip(err, 200),
+				}
+			end
+			write_table("stats", stats)
 		end
-		write_table("stats", stats)
 		pcall(function()
 			tern.chrome.refresh()
 		end)
@@ -2414,6 +2416,15 @@ tern.on("message", function(ev, _cx)
 	end
 	if op == "reply" then
 		run_reply(ev, data)
+		return nil
+	end
+	if op == "notice" then
+		run_reply(ev, {
+			messageId = tostring(data.messageId or ""),
+			chatId = tostring(data.chatId or ""),
+			text = tostring(data.text or ""),
+			interim = true,
+		})
 		return nil
 	end
 	return { ok = false, error = "unknown op: " .. op }

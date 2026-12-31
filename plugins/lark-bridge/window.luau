@@ -650,6 +650,43 @@ local function full_reply_text(cx: any, pane: number, wait_text: string): string
 	return best
 end
 
+-- "agent_wait 超时" is not a failure: the omp session is still working.
+-- Keep waiting in rounds (and tell the user once) so a long task always gets a reply.
+local function is_timeout_error(err: any): boolean
+	local s = string.lower(tostring(err or ""))
+	return string.find(s, "超时", 1, true) ~= nil
+		or string.find(s, "timeout", 1, true) ~= nil
+		or string.find(s, "timed out", 1, true) ~= nil
+end
+
+local function wait_agent_patient(cx: any, pane: number, on_timeout: any, on_done: any, on_err: any)
+	local function step(round: number, cur_cx: any)
+		local okWait, wait_or_err = pcall(function()
+			return cur_cx.agents:wait(pane, { timeout = WAIT_TIMEOUT_MS })
+		end)
+		if not okWait then
+			on_err(cur_cx, tostring(wait_or_err))
+			return
+		end
+		wait_or_err:next(function(text, wait_err, cx3)
+			local done_cx = cx3 or cur_cx
+			if wait_err ~= nil then
+				if is_timeout_error(wait_err) then
+					if round == 1 and on_timeout ~= nil then
+						pcall(on_timeout, done_cx, tostring(wait_err))
+					end
+					step(round + 1, done_cx)
+					return
+				end
+				on_err(done_cx, tostring(wait_err))
+				return
+			end
+			on_done(done_cx, tostring(text or ""))
+		end)
+	end
+	step(1, cx)
+end
+
 local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 	local message_id = tostring(item.messageId or "")
 	local raw = trim(reply_text)
@@ -806,21 +843,24 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 			processing = true
 			processing_id = item.messageId
 			update_snapshot(target_cx, true)
-			local okWait, wait_or_err = pcall(function()
-				return target_cx.agents:wait(agent.pane, { timeout = WAIT_TIMEOUT_MS })
-			end)
-			if not okWait then
-				send_reply_and_ack(target_cx, item, "⚠️ omp 会话处理失败：" .. clip(wait_or_err, 200))
-				return
-			end
-			wait_or_err:next(function(text, wait_err, cx3)
-				local done_cx = cx3 or target_cx
-				if wait_err ~= nil then
-					send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(wait_err, 240))
-					return
+			wait_agent_patient(
+				target_cx,
+				agent.pane,
+				function(cx_now)
+					send_host(cx_now, {
+						op = "notice",
+						messageId = item.messageId,
+						chatId = tostring(item.chatId or ""),
+						text = "⏳ 还在处理中（已超过 5 分钟），还在继续等待，完成后会把结果发给你。",
+					}, nil)
+				end,
+				function(done_cx, text)
+					send_reply_and_ack(done_cx, item, full_reply_text(done_cx, agent.pane, text))
+				end,
+				function(done_cx, err)
+					send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(err, 240))
 				end
-				send_reply_and_ack(done_cx, item, full_reply_text(done_cx, agent.pane, tostring(text or "")))
-			end)
+			)
 		elseif status == "busy" then
 			backoff_until = now_ms() + BUSY_BACKOFF_MS
 			send_host(target_cx, { op = "release", worker = worker }, nil)
@@ -840,42 +880,50 @@ local function process_queue(cx: any, snap: any, agent: any, chat: any)
 	end
 end
 
+local function map_session_now(done_cx: any, pane: number, chat_id: string)
+	local agents = list_agents(done_cx)
+	for _, a in ipairs(agents) do
+		if tonumber(a.pane) == pane then
+			local file = tostring(a.omp_session_file or "")
+			send_host(done_cx, {
+				op = "map_session",
+				chatId = chat_id,
+				pane = pane,
+				ompSessionFile = file,
+				cwd = tostring(a.cwd or ""),
+				online = true,
+				state = state_label(a.state),
+			}, nil)
+			break
+		end
+	end
+end
+
 local function wait_and_reply(cx: any, item: any, pane: number, chat_id: string)
 	processing = true
 	processing_id = item.messageId
 	processing_chat = chat_id
 	update_snapshot(cx, true)
-	local okWait, wait_or_err = pcall(function()
-		return cx.agents:wait(pane, { timeout = WAIT_TIMEOUT_MS })
-	end)
-	if not okWait then
-		send_reply_and_ack(cx, item, "⚠️ omp 会话处理失败：" .. clip(wait_or_err, 200))
-		return
-	end
-	wait_or_err:next(function(text, wait_err, cx3)
-		local done_cx = cx3 or cx
-		local agents = list_agents(done_cx)
-		for _, a in ipairs(agents) do
-			if tonumber(a.pane) == pane then
-				local file = tostring(a.omp_session_file or "")
-				send_host(done_cx, {
-					op = "map_session",
-					chatId = chat_id,
-					pane = pane,
-					ompSessionFile = file,
-					cwd = tostring(a.cwd or ""),
-					online = true,
-					state = state_label(a.state),
-				}, nil)
-				break
-			end
+	wait_agent_patient(
+		cx,
+		pane,
+		function(cx_now)
+			send_host(cx_now, {
+				op = "notice",
+				messageId = item.messageId,
+				chatId = chat_id,
+				text = "⏳ 还在处理中（已超过 5 分钟），还在继续等待，完成后会把结果发给你。",
+			}, nil)
+		end,
+		function(done_cx, text)
+			map_session_now(done_cx, pane, chat_id)
+			send_reply_and_ack(done_cx, item, full_reply_text(done_cx, pane, text))
+		end,
+		function(done_cx, err)
+			map_session_now(done_cx, pane, chat_id)
+			send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(err, 240))
 		end
-		if wait_err ~= nil then
-			send_reply_and_ack(done_cx, item, "⚠️ omp 会话未能完成处理：" .. clip(wait_err, 240))
-			return
-		end
-		send_reply_and_ack(done_cx, item, full_reply_text(done_cx, pane, tostring(text or "")))
-	end)
+	)
 end
 
 local function process_auto(cx: any, snap: any)
