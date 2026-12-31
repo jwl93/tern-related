@@ -1159,6 +1159,7 @@ local function run_reply(ev: any, data: any)
 	local text = trim(data.text or "")
 	local card = data.card
 	local file_ref = trim(data.file or "")
+	local no_text_fallback = data.noTextFallback == true
 	local card_json = ""
 	if card ~= nil then
 		if type(card) == "string" then
@@ -1231,6 +1232,9 @@ local function run_reply(ev: any, data: any)
 		if not ok and err == "" then
 			err = "lark-cli 回复失败"
 		end
+		if not ok then
+			tern.log.warn("lark-bridge: reply attempt " .. attempt .. " failed: " .. clip(err, 300))
+		end
 		-- 发送失败时按顺序退回下一种格式（card → markdown → text），避免丢回复。
 		if not ok and spawn_err == nil and attempt_index < #attempts then
 			settled = false
@@ -1288,21 +1292,27 @@ local function run_reply(ev: any, data: any)
 		attempts = {}
 		if file_key ~= nil and file_key ~= "" then
 			table.insert(attempts, { kind = "file", argv = build_argv({ "--file", file_key }) })
-			if content ~= "" then
-				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+			if no_text_fallback then
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（文件消息发送失败）" }) })
+			else
+				if content ~= "" then
+					table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+				end
+				local fallback = content
+				if fallback == "" then
+					fallback = "（文件发送失败：" .. clip(file_ref, 120) .. "）"
+				end
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", fallback }) })
 			end
-			local fallback = content
-			if fallback == "" then
-				fallback = "（文件发送失败：" .. clip(file_ref, 120) .. "）"
-			end
-			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", fallback }) })
 		elseif card_json ~= "" then
 			table.insert(attempts, {
 				kind = "card",
 				argv = build_argv({ "--msg-type", "interactive", "--content", "-" }),
 				stdin = card_json,
 			})
-			if content ~= "" then
+			if no_text_fallback then
+				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
+			elseif content ~= "" then
 				table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
 				table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
 			else

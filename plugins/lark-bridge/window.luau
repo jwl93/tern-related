@@ -483,7 +483,7 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
-		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（header/elements/button url 等），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（header/elements/button url 等，卡片 2.0 不支持 note 标签，底部说明用 markdown 代替），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送。",
 		"也可用 ```file 围栏写一个本地文件路径（如 /tmp/demo.txt）或已上传的 file_xxx，桥接会上传并作为文件消息发送，围栏外文本仍以 Markdown 发送。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
@@ -543,13 +543,17 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 	if file ~= nil then
 		if body ~= "" then
 			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
+			table.insert(steps, { file = file, text = body, noTextFallback = true })
+		else
+			table.insert(steps, { file = file, text = body })
 		end
-		table.insert(steps, { file = file, text = body })
 	elseif card ~= nil then
 		if body ~= "" then
 			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
+			table.insert(steps, { card = card, text = body, noTextFallback = true })
+		else
+			table.insert(steps, { card = card, text = body })
 		end
-		table.insert(steps, { card = card, text = body })
 	else
 		if body == "" then
 			body = "（omp 会话已处理，但没有返回文本内容。）"
@@ -586,6 +590,9 @@ local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 		end
 		if step.file ~= nil then
 			payload.file = step.file
+		end
+		if step.noTextFallback == true then
+			payload.noTextFallback = true
 		end
 		send_host(use_cx, payload, function(answer, err, cx2)
 			local next_cx = cx2 or use_cx
