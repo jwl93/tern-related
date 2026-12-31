@@ -27,7 +27,8 @@
 - **绑定当前会话**：聚焦目标 omp 会话，点击卡片里的「绑定当前会话」。
 - **绑定飞书聊天**：先在飞书给机器人发一条消息（消息会出现在「最近入站」），再点击「绑定最近聊天」；或当 `lastChat` 存在且尚未绑定时，绑定按钮会出现在 `omp-bindings` 配置页里。
 - 插件在后台启动 `lark-cli event consume im.message.receive_v1 --as bot`（无超时；插件重载时关闭 stdin 让 `lark-cli` 优雅退出，避免残留孤儿消费者），收到消息后放入本插件 `kv.json` 的 `pending` 队列；window half 每秒检查队列：自动模式走 `cx.agents:start`（新会话）或 `cx.agents:try_ask`（复用会话）；固定模式只处理绑定的聊天与会话。两种模式都用 `cx.agents:wait` 等待最终回复，再调用 host half `reply` 通过 `lark-cli im +messages-reply` 发回原飞书消息。
-- **富文本回复**：最终回复通过 `lark-cli im +messages-reply --markdown -`（内容经 stdin 传入）以飞书 `post` 富文本发送，Markdown 的标题、列表、加粗、链接、代码块等会自动渲染；若富文本发送失败（API 拒绝等），自动退回 `--text` 纯文本重试一次。`stats.lastReply.format` 记录实际使用的格式（`markdown` 或 `text`）。
+- **富文本回复**：最终回复通过 `lark-cli im +messages-reply --markdown -`（内容经 stdin 传入）以飞书 `post` 富文本发送，Markdown 的标题、列表、加粗、链接、代码块等会自动渲染；若富文本发送失败（API 拒绝等），自动退回 `--text` 纯文本重试一次。`stats.lastReply.format` 记录实际使用的格式（`markdown`、`text` 或 `card`）。
+- **卡片 / 交互消息**：回复中可用 ` ```card ` 围栏包含一个飞书交互卡片 JSON（`header`、`elements`、`button` 的 `url` 等）；window half 会拆出卡片块，先发送其余 Markdown 文本，再通过 `lark-cli im +messages-reply --msg-type interactive --content -` 发送卡片。卡片发送失败时按 `card → markdown → text` 顺序回退，避免丢回复。`build_prompt` 会提示 omp 会话可按此格式输出卡片。
 - 同一时间只处理一条消息；若对应会话忙（`working` / `waiting_input`），自动模式会短暂退避后再试，不会打断；固定模式绑定会话关闭超过数个检查周期会自动标记 `missing` 并暂停。
 - 命令面板：`配置飞书机器人…`、`飞书桥接状态…`、`切换飞书桥接模式（自动会话 / 固定会话）`、`设置自动会话的新 omp 工作目录…`、`清空自动会话的聊天会话映射…`、`绑定当前 omp 会话到飞书桥接`、`重启飞书事件监听`、`暂停或开启飞书桥接`。
 - `omp-bindings` 配置页也会显示飞书桥接状态与模式：自动模式下可暂停/开启、切到固定模式，并在每个已关联的会话卡片显示对应聊天与「解除关联」；固定模式下可绑定 / 改绑 / 暂停 / 开启 / 解绑会话与聊天。
@@ -51,7 +52,7 @@
 ## 已知限制
 
 - 目前处理 `text` / `post` 类型消息；图片、文件、卡片等会被忽略并计入 `ignoredCount`。
-- 回复使用 `--markdown` 转飞书 `post` 富文本，不是完整 CommonMark/GFM：标题层级会被归一化、空行与换行可能被整理、Markdown 图片本地路径不会自动上传；卡片（interactive）消息样式暂未使用。
+- 回复使用 `--markdown` 转飞书 `post` 富文本，不是完整 CommonMark/GFM：标题层级会被归一化、空行与换行可能被整理、Markdown 图片本地路径不会自动上传。卡片（interactive）消息需在回复里用 ` ```card ` 围栏显式给出卡片 JSON；卡片回调按钮需要应用配置卡片请求地址，当前只在回复里内置 `url` 链接按钮体验。
 - 飞书事件订阅需要 `lark-cli` 具备长连接事件能力且 bot 已在会话中。机器人被拉进或私聊的每个会话都能自动接管；但飞书侧仍需应用具备对应权限（读取/回复单聊与群聊消息）。
 - 自动模式每个聊天会话彼此独立；会话之间不共享上下文。首次创建会话依赖 `cx.agents:start`（Tern 的 omp 启动接口）。
 - 自动模式下若同一个聊天在上一条消息仍处理中又发来新消息，新消息会在队列里等待该聊天会话空闲后处理（不会并发打断）。

@@ -952,13 +952,59 @@ end
 local function run_reply(ev: any, data: any)
 	local messageId = tostring(data.messageId or "")
 	local text = trim(data.text or "")
-	if messageId == "" or text == "" then
-		ev:reply({ ok = false, error = "缺少 messageId 或 text" })
+	local card = data.card
+	local card_json = ""
+	if card ~= nil then
+		if type(card) == "string" then
+			card_json = trim(card)
+		elseif type(card) == "table" then
+			local encoded_ok, encoded = pcall(tern.json.encode, card)
+			if encoded_ok and type(encoded) == "string" then
+				card_json = trim(encoded)
+			end
+		end
+	end
+	if messageId == "" or (text == "" and card_json == "") then
+		ev:reply({ ok = false, error = "缺少 messageId 或回复内容" })
 		return
 	end
 	local content = clip(text, REPLY_MAX_CHARS)
+	local function build_argv(extra: { string }): { string }
+		local argv: { string } = {
+			lark_bin(),
+			"im",
+			"+messages-reply",
+			"--message-id",
+			messageId,
+		}
+		for _, v in ipairs(extra) do
+			table.insert(argv, v)
+		end
+		table.insert(argv, "--as")
+		table.insert(argv, "bot")
+		return argv
+	end
+	local attempts: { any } = {}
+	if card_json ~= "" then
+		table.insert(attempts, {
+			kind = "card",
+			argv = build_argv({ "--msg-type", "interactive", "--content", "-" }),
+			stdin = card_json,
+		})
+		if content ~= "" then
+			table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
+		else
+			table.insert(attempts, { kind = "text", argv = build_argv({ "--text", "（卡片消息发送失败）" }) })
+		end
+	else
+		table.insert(attempts, { kind = "markdown", argv = build_argv({ "--markdown", "-" }), stdin = content })
+		table.insert(attempts, { kind = "text", argv = build_argv({ "--text", content }) })
+	end
 	local settled = false
+	local attempt_index = 0
 	local attempt = "markdown"
+	local run_attempt: any
 	local function finish(result: any, spawn_err: any)
 		if settled then
 			return
@@ -995,27 +1041,10 @@ local function run_reply(ev: any, data: any)
 		if not ok and err == "" then
 			err = "lark-cli 回复失败"
 		end
-		-- 富文本（post/markdown）发送失败时退回纯文本重试一次，避免丢回复。
-		if not ok and attempt == "markdown" and spawn_err == nil then
-			attempt = "text"
+		-- 发送失败时按顺序退回下一种格式（card → markdown → text），避免丢回复。
+		if not ok and spawn_err == nil and attempt_index < #attempts then
 			settled = false
-			local fallback_argv = {
-				lark_bin(),
-				"im",
-				"+messages-reply",
-				"--message-id",
-				messageId,
-				"--text",
-				content,
-				"--as",
-				"bot",
-			}
-			local retried, retry_result = pcall(tern.process.run, fallback_argv, { timeout_ms = REPLY_TIMEOUT_MS }, function(r)
-				finish(r, nil)
-			end)
-			if not retried then
-				finish(nil, retry_result)
-			end
+			run_attempt(attempt_index + 1)
 			return
 		end
 		local now = now_ms()
@@ -1028,7 +1057,7 @@ local function run_reply(ev: any, data: any)
 				ok = true,
 				at = now,
 				messageId = messageId,
-				text = clip(content, 200),
+				text = clip(content ~= "" and content or card_json, 200),
 				format = attempt,
 			}
 		else
@@ -1047,23 +1076,25 @@ local function run_reply(ev: any, data: any)
 		end)
 		ev:reply({ ok = ok, error = err, replyMessageId = nil })
 	end
-	local argv = {
-		lark_bin(),
-		"im",
-		"+messages-reply",
-		"--message-id",
-		messageId,
-		"--markdown",
-		"-",
-		"--as",
-		"bot",
-	}
-	local ok, result = pcall(tern.process.run, argv, { stdin = content, timeout_ms = REPLY_TIMEOUT_MS }, function(r)
-		finish(r, nil)
-	end)
-	if not ok then
-		finish(nil, result)
+	run_attempt = function(next_index: number)
+		attempt_index = next_index
+		local spec = attempts[next_index]
+		if spec == nil then
+			return
+		end
+		attempt = tostring(spec.kind or "text")
+		local opts: any = { timeout_ms = REPLY_TIMEOUT_MS }
+		if spec.stdin ~= nil then
+			opts.stdin = spec.stdin
+		end
+		local ok, result = pcall(tern.process.run, spec.argv, opts, function(r)
+			finish(r, nil)
+		end)
+		if not ok then
+			finish(nil, result)
+		end
 	end
+	run_attempt(1)
 end
 
 -- Sync ops ------------------------------------------------------------------

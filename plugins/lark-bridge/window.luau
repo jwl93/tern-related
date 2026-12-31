@@ -483,44 +483,87 @@ local function build_prompt(item: any, chat: any): string
 		clip(item.text or "", 6000),
 		"",
 		"请直接完成用户请求。你最终的助手回复会被 Tern 自动发送回这条飞书消息，作为对该消息的回复。",
+		"回复默认以 Markdown 发送（飞书 post 富文本）。如用户想体验卡片/交互消息，可在回复中用 ```card 围栏放入一个飞书交互卡片 JSON（header/elements/button url 等），桥接会把它作为卡片消息发送，卡片之外的文本仍以 Markdown 发送。",
 		"不要在回复里调用 lark-cli，不要自行发送飞书消息，也不要评论或修改与请求无关的内容。",
 	}
 	return table.concat(lines, "\n")
 end
 
+-- Split an optional ```card fenced JSON block (Feishu interactive card)
+-- from the reply text. Returns the remaining Markdown text and the card JSON.
+local function extract_card_block(text: string): (string, string?)
+	local start_pos, body_start = string.find(text, "```card[^\n]*\n")
+	if start_pos == nil then
+		return text, nil
+	end
+	local close_pos = string.find(text, "\n```", body_start, true)
+	if close_pos == nil then
+		return text, nil
+	end
+	local body = trim(string.sub(text, body_start, close_pos - 1))
+	local ok, decoded = pcall(tern.json.decode, body)
+	if not ok or type(decoded) ~= "table" then
+		return text, nil
+	end
+	local rest = trim(string.sub(text, 1, start_pos - 1) .. "\n" .. string.sub(text, close_pos + 4))
+	return rest, body
+end
+
 local function send_reply_and_ack(cx: any, item: any, reply_text: string)
 	local message_id = tostring(item.messageId or "")
-	local text = trim(reply_text)
-	if text == "" then
-		text = "（omp 会话已处理，但没有返回文本内容。）"
-	end
-	text = clip(text, REPLY_MAX_CHARS)
-	send_host(cx, {
-		op = "reply",
-		messageId = message_id,
-		text = text,
-	}, function(answer, err, cx2)
-		local use_cx = cx2 or cx
-		if err ~= nil then
-			notify_once(use_cx, "reply:" .. message_id, "error", "飞书回复发送失败", clip(err, 160))
-		elseif type(answer) == "table" and answer.ok == true then
-			notify_once(use_cx, "replyok:" .. message_id, "success", "已把回复发回飞书", clip(text, 120))
-		else
-			local msg = "回复失败"
-			if type(answer) == "table" then
-				msg = tostring(answer.error or msg)
-			end
-			notify_once(use_cx, "reply:" .. message_id, "error", "飞书回复发送失败", clip(msg, 160))
+	local raw = trim(reply_text)
+	local body, card = extract_card_block(raw)
+	local steps: { any } = {}
+	if card ~= nil then
+		if body ~= "" then
+			table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
 		end
-		send_host(use_cx, { op = "ack", messageId = message_id }, function(_ack, _acker, cx3)
+		table.insert(steps, { card = card, text = body })
+	else
+		if body == "" then
+			body = "（omp 会话已处理，但没有返回文本内容。）"
+		end
+		table.insert(steps, { text = clip(body, REPLY_MAX_CHARS) })
+	end
+	local last_error = ""
+	local index = 0
+	local function finish_all(final_cx: any)
+		if last_error ~= "" then
+			notify_once(final_cx, "reply:" .. message_id, "error", "飞书回复发送失败", clip(last_error, 160))
+		else
+			notify_once(final_cx, "replyok:" .. message_id, "success", "已把回复发回飞书", clip(body ~= "" and body or "卡片消息", 120))
+		end
+		send_host(final_cx, { op = "ack", messageId = message_id }, function(_ack, _acker, cx3)
 			if processing_id == message_id then
 				processing = false
 				processing_id = nil
 				processing_chat = nil
 			end
-			update_snapshot(cx3 or use_cx, true)
+			update_snapshot(cx3 or final_cx, true)
 		end)
-	end, 40000)
+	end
+	local function send_next(use_cx: any)
+		index = index + 1
+		local step = steps[index]
+		if step == nil then
+			finish_all(use_cx)
+			return
+		end
+		local payload: any = { op = "reply", messageId = message_id, text = tostring(step.text or "") }
+		if step.card ~= nil then
+			payload.card = step.card
+		end
+		send_host(use_cx, payload, function(answer, err, cx2)
+			local next_cx = cx2 or use_cx
+			if err ~= nil then
+				last_error = tostring(err)
+			elseif type(answer) == "table" and answer.ok == false then
+				last_error = tostring(answer.error or "回复失败")
+			end
+			send_next(next_cx)
+		end, 40000)
+	end
+	send_next(cx)
 end
 
 local function release_inflight(cx: any)

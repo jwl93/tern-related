@@ -1,8 +1,8 @@
 schema = 1
 id = "lark-bridge"
 name = "飞书会话桥接"
-version = "0.4.0"
-description = "将飞书（Lark）机器人消息桥接到 omp 会话：默认自动会话模式（每个飞书聊天自动创建/复用独立的 omp 会话，任何会话位置发来的消息都会处理），也可切换固定会话模式；通过本机 lark-cli 订阅事件并把最终回复以 Markdown 富文本（post）发回飞书，内置机器人 App ID / Secret 配置流程与状态检测。"
+version = "0.5.0"
+description = "将飞书（Lark）机器人消息桥接到 omp 会话：默认自动会话模式（每个飞书聊天自动创建/复用独立的 omp 会话，任何会话位置发来的消息都会处理），也可切换固定会话模式；通过本机 lark-cli 订阅事件并把最终回复以 Markdown 富文本（post）或交互卡片（interactive）发回飞书，内置机器人 App ID / Secret 配置流程与状态检测。"
 icon = "message"
 host = "host.luau"
 window = "window.luau"
